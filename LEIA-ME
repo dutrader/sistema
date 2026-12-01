@@ -1,0 +1,26 @@
+CAÇADOR DE DORES - como rodar
+
+1. Instale o Node.js 18 ou mais novo.
+2. Chave do Gemini: entre em aistudio.google.com e crie uma API key.
+   Não ative cobrança, para ficar no nível gratuito.
+3. Chave do YouTube: em console.cloud.google.com, crie um projeto,
+   ative "YouTube Data API v3" e crie uma chave de API.
+4. Coloque cacador.js e orquestrador.js na mesma pasta e abra o terminal nela.
+
+Windows (PowerShell):
+  $env:YOUTUBE_API_KEY="sua_chave"
+  $env:GEMINI_API_KEY="sua_chave"
+  node orquestrador.js --uma
+
+Mac/Linux:
+  export YOUTUBE_API_KEY="sua_chave"
+  export GEMINI_API_KEY="sua_chave"
+  node orquestrador.js --uma
+
+Sem "--uma" ele repete a cada 6 horas (mude com INTERVALO_HORAS),
+enquanto o computador estiver ligado e o terminal aberto.
+
+Os resultados ficam na pasta relatorios. Relatórios com mais de 30 dias
+são apagados. Para escolher nichos, edite "fila" em estado.json.
+Se o modelo der erro 404, defina a variável MODELO com um modelo
+gratuito listado no AI Studio.
