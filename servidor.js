@@ -1,5 +1,6 @@
 // Servidor do Caçador de Dores: serve o painel (index.html) e uma pequena API
 // que lê os relatórios, edita a fila de nichos e aciona o orquestrador.
+// Com AUTOMATICO=1 ele caça nichos em sequência, sem parar, respeitando as cotas.
 // Não usa pacotes externos. Uso: SENHA="sua_senha" node servidor.js
 const http = require("http");
 const fs = require("fs");
@@ -11,8 +12,9 @@ const PORTA = Number(process.env.PORT) || 3000;
 const BASE = process.env.DADOS_DIR || __dirname;
 const PASTA = path.join(BASE, "relatorios");
 const ESTADO = path.join(BASE, "estado.json");
-const HORAS = Math.min(500, Math.max(1, Number(process.env.INTERVALO_HORAS) || 6));
-const AUTOMATICO = process.env.AUTOMATICO === "1";
+const PAUSA_MIN = Math.max(1, Number(process.env.PAUSA_MINUTOS) || 5);   // entre uma caçada e outra
+const ESPERA_COTA_MIN = Math.max(5, Number(process.env.ESPERA_COTA_MINUTOS) || 60); // quando a cota diária acaba
+const ESPERA_ERRO_MIN = 15;                                              // outros erros
 const USUARIO = process.env.USUARIO || "admin";
 const SENHA = process.env.SENHA || "";
 
@@ -51,7 +53,7 @@ function autorizado(req) {
 
 // ---------- dados ----------
 function estadoPadrao() {
-  return { fila: ["salão de beleza", "clínica odontológica pequena", "confeitaria caseira"], vistos: [], falhas: 0 };
+  return { fila: ["salão de beleza", "clínica odontológica pequena", "confeitaria caseira"], vistos: [], falhas: 0, setor: 0 };
 }
 
 function lerEstado() {
@@ -65,26 +67,47 @@ function salvarEstado(dados) {
   fs.renameSync(`${ESTADO}.tmp`, ESTADO);
 }
 
-function limparLista(l) {
+function limparLista(l, max) {
   const itens = (Array.isArray(l) ? l : []).map((n) => String(n).trim().slice(0, 100)).filter(Boolean);
-  return [...new Set(itens)].slice(0, 500);
+  return [...new Set(itens)].slice(0, max);
+}
+
+function listarArquivos() {
+  if (!fs.existsSync(PASTA)) return [];
+  return fs.readdirSync(PASTA).filter((n) => n.endsWith(".json")).sort().reverse();
+}
+
+function lerRelatorio(arquivo) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(PASTA, arquivo), "utf8"));
+  } catch {
+    return null;
+  }
 }
 
 function listarRelatorios() {
-  if (!fs.existsSync(PASTA)) return [];
-  return fs.readdirSync(PASTA)
-    .filter((n) => n.endsWith(".json"))
-    .sort()
-    .reverse()
-    .slice(0, 200)
-    .map((arquivo) => {
-      try {
-        return { arquivo, dados: JSON.parse(fs.readFileSync(path.join(PASTA, arquivo), "utf8")) };
-      } catch {
-        return null;
-      }
-    })
-    .filter(Boolean);
+  return listarArquivos().slice(0, 100)
+    .map((arquivo) => ({ arquivo, dados: lerRelatorio(arquivo) }))
+    .filter((r) => r.dados);
+}
+
+// Todas as dores de todos os relatórios, da maior nota para a menor.
+let cacheRanking = { t: 0, v: null };
+function ranking() {
+  if (cacheRanking.v && Date.now() - cacheRanking.t < 30000) return cacheRanking.v;
+  const dores = [];
+  let relatorios = 0;
+  let comentarios = 0;
+  for (const arquivo of listarArquivos()) {
+    const d = lerRelatorio(arquivo);
+    if (!d) continue;
+    relatorios++;
+    comentarios += Number(d.comentariosLidos) || 0;
+    for (const x of Array.isArray(d.dores) ? d.dores : []) dores.push({ nicho: d.nicho, arquivo, ...x });
+  }
+  dores.sort((a, b) => Number(b.pontuacao) - Number(a.pontuacao));
+  cacheRanking = { t: Date.now(), v: { relatorios, comentarios, totalDores: dores.length, top: dores.slice(0, 300) } };
+  return cacheRanking.v;
 }
 
 // ---------- execução do orquestrador (um ciclo por vez) ----------
@@ -92,7 +115,7 @@ let rodando = false;
 let ultimo = null;
 let log = [];
 
-function rodarCiclo(origem) {
+function rodarCiclo(origem, aoTerminar) {
   if (rodando) return false;
   rodando = true;
   log = [];
@@ -115,12 +138,45 @@ function rodarCiclo(origem) {
     rodando = false;
     ultimo.fim = new Date().toISOString();
     ultimo.codigo = codigo;
+    cacheRanking = { t: 0, v: null };
+    if (aoTerminar) aoTerminar(codigo);
   };
   filho.stdout.on("data", anotar);
   filho.stderr.on("data", anotar);
   filho.on("error", (e) => { anotar(e.message); terminar(1); });
   filho.on("close", terminar);
   return true;
+}
+
+// ---------- modo automático: caça nicho após nicho ----------
+let automatico = process.env.AUTOMATICO === "1";
+let temporizador = null;
+let proximo = null;
+
+function agendar(minutos) {
+  clearTimeout(temporizador);
+  if (!automatico) { proximo = null; return; }
+  proximo = new Date(Date.now() + minutos * 60000).toISOString();
+  temporizador = setTimeout(laco, minutos * 60000);
+}
+
+function laco() {
+  proximo = null;
+  if (!automatico) return;
+  if (rodando) return agendar(1);
+  rodarCiclo("automático", (codigo) => {
+    if (codigo === 0) return agendar(PAUSA_MIN);
+    // Cota diária esgotada (YouTube ou Gemini): espera mais antes de tentar de novo.
+    const cota = /quota|exceeded|rate limit|RESOURCE_EXHAUSTED/i.test(log.join(" "));
+    agendar(cota ? ESPERA_COTA_MIN : ESPERA_ERRO_MIN);
+  });
+}
+
+function definirAutomatico(ligado) {
+  automatico = ligado;
+  clearTimeout(temporizador);
+  proximo = null;
+  if (ligado) agendar(0.1); // começa em alguns segundos
 }
 
 // ---------- HTTP ----------
@@ -136,7 +192,7 @@ function lerCorpo(req) {
     const partes = [];
     req.on("data", (c) => {
       total += c.length;
-      if (total > 100000) {
+      if (total > 1000000) {
         falha(Object.assign(new Error("Corpo grande demais."), { status: 413 }));
         req.destroy();
       } else partes.push(c);
@@ -144,6 +200,15 @@ function lerCorpo(req) {
     req.on("end", () => ok(Buffer.concat(partes).toString("utf8")));
     req.on("error", falha);
   });
+}
+
+function resumoEstado() {
+  try {
+    const e = lerEstado();
+    return { vistos: (e.vistos || []).length, fila: (e.fila || []).length, setor: Number(e.setor) || 0 };
+  } catch {
+    return { vistos: 0, fila: 0, setor: 0 };
+  }
 }
 
 const servidor = http.createServer(async (req, res) => {
@@ -166,22 +231,32 @@ const servidor = http.createServer(async (req, res) => {
       return responder(res, 200, "text/html; charset=utf-8", fs.readFileSync(path.join(__dirname, "index.html")));
     }
     if (req.method === "GET" && rota === "/api/relatorios") return json(res, 200, listarRelatorios());
+    if (req.method === "GET" && rota === "/api/ranking") return json(res, 200, ranking());
     if (req.method === "GET" && rota === "/api/status") {
-      return json(res, 200, { rodando, ultimo, log, automatico: AUTOMATICO, intervaloHoras: HORAS });
+      return json(res, 200, {
+        rodando, ultimo, log, automatico, proximo,
+        pausaMinutos: PAUSA_MIN, ...resumoEstado(),
+      });
     }
     if (rota === "/api/estado" && req.method === "GET") return json(res, 200, lerEstado());
     if (rota === "/api/estado" && req.method === "PUT") {
-      if (rodando) return json(res, 409, { erro: "Há uma caçada em andamento. Espere terminar para salvar a fila." });
+      if (rodando) return json(res, 409, { erro: "Há uma caçada em andamento. Tente salvar em instantes." });
       let corpo;
       try { corpo = JSON.parse(await lerCorpo(req)); } catch (e) {
         if (e.status) throw e;
         return json(res, 400, { erro: "JSON inválido." });
       }
       if (!corpo || !Array.isArray(corpo.fila)) return json(res, 400, { erro: 'Faltou a lista "fila".' });
+      // Junta a fila enviada com o estado atual do servidor, que pode ter avançado enquanto você editava:
+      // nichos já analisados só voltam à fila se você pediu para reanalisar.
+      const atual = lerEstado();
+      const reanalisar = new Set(limparLista(corpo.reanalisar, 5000));
+      const jaVistos = new Set(atual.vistos || []);
       const novo = {
-        fila: limparLista(corpo.fila),
-        vistos: limparLista(corpo.vistos),
-        falhas: Math.max(0, Math.min(3, Number(corpo.falhas) || 0)),
+        ...atual,
+        fila: limparLista(corpo.fila, 5000).filter((n) => reanalisar.has(n) || !jaVistos.has(n)),
+        vistos: (atual.vistos || []).filter((n) => !reanalisar.has(n)),
+        falhas: 0,
       };
       salvarEstado(novo);
       return json(res, 200, novo);
@@ -189,6 +264,12 @@ const servidor = http.createServer(async (req, res) => {
     if (req.method === "POST" && rota === "/api/cacar") {
       if (!rodarCiclo("manual")) return json(res, 409, { erro: "Já existe uma caçada em andamento." });
       return json(res, 202, { ok: true });
+    }
+    if (req.method === "POST" && rota === "/api/automatico") {
+      let corpo = {};
+      try { corpo = JSON.parse(await lerCorpo(req)); } catch (e) { if (e.status) throw e; }
+      definirAutomatico(Boolean(corpo.ligado));
+      return json(res, 200, { automatico, proximo });
     }
     json(res, 404, { erro: "Não encontrado." });
   } catch (e) {
@@ -199,9 +280,8 @@ const servidor = http.createServer(async (req, res) => {
 
 servidor.listen(PORTA, "0.0.0.0", () => {
   console.log(`Painel no ar na porta ${PORTA}. Usuário: ${USUARIO}. Dados em: ${BASE}`);
-  if (AUTOMATICO) {
-    console.log(`Modo automático: uma caçada a cada ${HORAS} hora(s).`);
-    setInterval(() => rodarCiclo("automático"), HORAS * 3600000);
+  if (automatico) {
+    console.log(`Modo automático ligado: nova caçada ${PAUSA_MIN} min após cada uma.`);
+    agendar(0.5);
   }
 });
-    
