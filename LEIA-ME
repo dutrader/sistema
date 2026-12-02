@@ -11,7 +11,7 @@ ARQUIVOS (todos na mesma pasta do site):
    SENHA               obrigatória, mínimo 8 caracteres (acesso ao painel)
    YOUTUBE_API_KEY     chave da YouTube Data API v3
    GEMINI_API_KEY      chave do Gemini (aistudio.google.com, sem cobrança)
-   MODELO              modelo do Gemini (padrão no código: gemini-3.8-flash).
+   MODELO              modelo do Gemini (padrão no código: gemini-3.5-flash-lite).
                        Confira no aistudio.google.com se o nome existe na sua conta;
                        se não existir, o log mostra "Modelo ... não encontrado".
    BUSCA_NEUTRA        "0" desliga a busca neutra (padrão ligada, ver item 6)
