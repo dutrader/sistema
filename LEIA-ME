@@ -9,16 +9,15 @@ ARQUIVOS (todos na mesma pasta do site):
 
 2. VARIÁVEIS DE AMBIENTE (configure no painel da hospedagem)
    SENHA               obrigatória, mínimo 8 caracteres (acesso ao painel)
-   YOUTUBE_API_KEY     chave da YouTube Data API v3
+   YOUTUBE_API_KEYS    várias chaves da YouTube Data API v3 separadas por vírgula
+                       (chave1,chave2,chave3). Cada uma de um PROJETO diferente do
+                       Google Cloud. Quando uma esgota a cota, usa a próxima; as
+                       esgotadas ficam anotadas em chaves.json até o reset.
+   YOUTUBE_API_KEY     alternativa com uma chave só (também é somada à lista acima)
    GEMINI_API_KEY      chave do Gemini (aistudio.google.com, sem cobrança)
-   MODELO              modelo do Gemini (padrão no código: gemini-3.5-flash-lite).
-                       Confira no aistudio.google.com se o nome existe na sua conta;
-                       se não existir, o log mostra "Modelo ... não encontrado".
-   BUSCA_NEUTRA        "0" desliga a busca neutra (padrão ligada, ver item 6)
+   MODELO              modelo do Gemini (ex.: gemini-3.5-flash-lite)
    AUTOMATICO          "1" para o agente caçar nicho após nicho sozinho
-   PAUSA_SEGUNDOS      pausa entre caçadas no automático (padrão 3)
-   NICHOS_POR_CICLO    nichos analisados ao mesmo tempo em cada ciclo (padrão 3, máximo 5)
-   COMENTARIOS_PARALELO vídeos lidos ao mesmo tempo dentro de um nicho (padrão 10)
+   PAUSA_SEGUNDOS      pausa entre caçadas no automático (padrão 10)
    ESPERA_COTA_MINUTOS espera quando a cota diária acaba (padrão 30)
    VIDEOS              vídeos lidos por nicho (padrão 20, máximo 50)
    MAX_COMENTARIOS     comentários analisados por nicho (padrão 1200)
@@ -35,22 +34,11 @@ ARQUIVOS (todos na mesma pasta do site):
    ainda mais específicos. Nichos repetidos são descartados pelo código.
 
 4. LIMITES
-   - YouTube: cota gratuita de 10.000 unidades por dia. Com a busca neutra
-     ligada, cada nicho gasta cerca de 240 (duas buscas de vídeos a 100 cada;
-     os comentários custam pouco), então dá para analisar uns 40 nichos por
-     dia. Com BUSCA_NEUTRA=0 são cerca de 140 por nicho (uns 70 por dia).
-     Quando a cota acaba, o agente espera e retoma sozinho
+   - YouTube: cota gratuita de 10.000 unidades por dia. Cada nicho gasta
+     cerca de 140 (a busca de vídeos custa 100; os comentários custam pouco),
+     então dá para analisar uns 70 nichos por dia, cada um com até 1200
+     comentários. Quando a cota acaba, o agente espera e retoma sozinho
      (a cota renova por volta das 5h da manhã, horário de Brasília).
-   - Velocidade x cota: processar mais nichos juntos deixa o agente mais
-     rápido, mas não aumenta o total do dia, que é limitado pela cota do
-     YouTube (cada nicho gasta ~240 unidades). Para aumentar o teto, peça
-     mais cota ao YouTube pelo formulário oficial de extensão de cota do
-     Google Cloud (criar vários projetos para driblar a cota viola os termos
-     da API). Para gastar menos por nicho, use BUSCA_NEUTRA=0 (~140).
-   - O orquestrador sinaliza o motivo da falha pelo código de saída
-     (75 = cota esgotada, 2 = vários setores seguidos sem nicho novo) e o
-     servidor espera ESPERA_COTA_MINUTOS nesses casos.
-   - Uma trava (orquestrador.lock) impede dois orquestradores ao mesmo tempo.
    - Relatórios com mais de 30 dias são apagados (dados vêm do YouTube).
    - Hospedagem grátis costuma dormir sem acessos e apagar arquivos ao
      reiniciar. Para o agente rodar 24 horas e guardar o progresso, use um
@@ -59,23 +47,3 @@ ARQUIVOS (todos na mesma pasta do site):
 5. PAINEL
    Abas: Ranking (melhores dores de todos os nichos), Relatórios (por nicho)
    e Fila. Botões: Caçar agora, Ligar/Parar automático, Atualizar.
-
-6. COMO LER A NOTA
-   - Medido pelo código: frequência = pessoas diferentes que citaram a dor.
-     Quem vem de vídeos da busca neutra (só o nome do nicho) vale 1; quem vem
-     da busca "nicho dificuldades" vale 0,5, porque esses vídeos já atraem
-     reclamação.
-   - Palpite do Gemini: urgência, disposição a pagar, facilidade de entrega.
-     O painel mostra essas três separadas e rotuladas como estimadas.
-   - Pontuação = 40% frequência + 20% cada palpite.
-   - Comentarista de YouTube não é necessariamente cliente. A nota aponta
-     candidatos; só o teste com pessoas reais confirma.
-
-7. FUNIL DE VALIDAÇÃO (dentro de cada dor, no painel)
-   dor -> "Gerar kit de validação" (rascunho de página, perguntas de entrevista,
-   mensagem de abordagem, onde achar as pessoas, critério de sucesso)
-   -> você publica a página e conversa com pessoas reais
-   -> digita visitas, cadastros e pré-vendas pagas -> veredito por regra fixa
-   (mínimo 100 visitas; forte = 5% de cadastro e 3 pré-vendas; fraco = menos
-   de 2% e nenhuma pré-venda). A IA não decide o veredito; só os números reais.
-   Tudo fica em validacoes.json (no DADOS_DIR, se definido).
