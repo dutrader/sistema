@@ -1,0 +1,569 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel Caçador de Dores</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --txt: #1b1f24; --mut: #626b76;
+    --bd: #dfe3e8; --ac: #0b6e4f; --ac-t: #ffffff; --warn: #9a5b00; --err: #b3261e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14171a; --card: #1d2125; --txt: #e8eaed; --mut: #9aa3ad;
+            --bd: #2f353b; --ac: #3ecf9a; --ac-t: #0b1f17; --warn: #e0a030; --err: #f2766e; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--txt);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 20px 16px 8px; max-width: 900px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  header p { margin: 0; color: var(--mut); }
+  main { max-width: 900px; margin: 0 auto; padding: 8px 16px 48px; }
+  nav { display: flex; gap: 8px; margin: 12px 0 16px; }
+  nav button { flex: 1; padding: 9px 6px; }
+  button { font: inherit; border: 1px solid var(--bd); background: var(--card); color: var(--txt);
+         padding: 9px 14px; border-radius: 8px; cursor: pointer; }
+  button.on, button.primary { background: var(--ac); color: var(--ac-t); border-color: var(--ac); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  .box { background: var(--card); border: 1px solid var(--bd); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .row > .grow { flex: 1; min-width: 160px; }
+  input[type=text] { font: inherit; width: 100%; padding: 9px 10px; border-radius: 8px;
+         border: 1px solid var(--bd); background: var(--bg); color: var(--txt); }
+  .mut { color: var(--mut); font-size: 13px; }
+  .score { font-weight: 700; font-size: 20px; color: var(--ac); white-space: nowrap; }
+  .tag { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--bd); color: var(--mut); }
+  .warn { color: var(--warn); }
+  .err { color: var(--err); }
+  .dor { border-top: 1px solid var(--bd); padding-top: 12px; margin-top: 12px; }
+  .dor:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
+  .dor h3 { margin: 0; font-size: 16px; }
+  blockquote { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--bd); color: var(--mut); font-size: 13px; }
+  ul.fila { list-style: none; padding: 0; margin: 0; }
+  ul.fila li { display: flex; gap: 6px; align-items: center; padding: 8px 0; border-top: 1px solid var(--bd); }
+  ul.fila li span.n { flex: 1; word-break: break-word; }
+  ul.fila li button { padding: 4px 10px; }
+  details summary { cursor: pointer; color: var(--ac); font-size: 13px; }
+  pre { margin: 8px 0 0; padding: 10px; background: var(--bg); border-radius: 8px; font-size: 12px;
+        white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; }
+  a { color: var(--ac); }
+  .ok { color: var(--ac); font-weight: 600; }
+  select, input[type=number], textarea { font: inherit; padding: 7px 8px; border-radius: 8px;
+         border: 1px solid var(--bd); background: var(--bg); color: var(--txt); max-width: 100%; }
+  input[type=number] { width: 110px; }
+  textarea { width: 100%; min-height: 60px; }
+  .val { margin-top: 10px; padding: 10px; border: 1px dashed var(--bd); border-radius: 8px; }
+  .val label { display: inline-block; margin: 4px 10px 4px 0; font-size: 13px; color: var(--mut); }
+  .kit h4 { margin: 10px 0 2px; font-size: 14px; }
+  .kit ul { margin: 2px 0; padding-left: 20px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Painel Caçador de Dores</h1>
+  <p>O agente explora nichos sozinho; aqui você vê as melhores dores encontradas.</p>
+</header>
+<main>
+  <div class="box">
+    <div class="row">
+      <button id="cacar" class="primary">Caçar agora</button>
+      <button id="auto">Automático</button>
+      <button id="atualizar">Atualizar</button>
+    </div>
+    <p class="mut" id="status" style="margin:10px 0 0">Carregando…</p>
+    <p class="mut" id="contagem" style="margin:2px 0 0"></p>
+    <details id="log-box" hidden>
+      <summary>Ver registro da última caçada</summary>
+      <pre id="log"></pre>
+    </details>
+    <p class="err" id="erro" style="margin:8px 0 0"></p>
+  </div>
+
+  <nav>
+    <button id="t-rank" class="on">Ranking</button>
+    <button id="t-rel">Relatórios</button>
+    <button id="t-fila">Fila</button>
+  </nav>
+
+  <div id="filtros" class="box">
+    <div class="row">
+      <label class="grow">Nota mínima: <b id="min-v">0</b>
+        <input type="range" id="min" min="0" max="10" step="0.5" value="0" style="width:100%">
+      </label>
+      <label class="grow">Buscar
+        <input type="text" id="busca" placeholder="nicho, dor ou oferta">
+      </label>
+      <label class="grow">Status
+        <select id="st" style="width:100%">
+          <option value="ativas">Todas, menos descartadas</option>
+          <option value="">Todas</option>
+          <option value="nova">Novas</option>
+          <option value="kit">Com kit</option>
+          <option value="testando">Testando</option>
+          <option value="validada">Validadas</option>
+          <option value="descartada">Descartadas</option>
+        </select>
+      </label>
+      <button id="csv">Baixar CSV</button>
+    </div>
+    <p class="mut" id="resumo" style="margin:10px 0 0"></p>
+  </div>
+
+  <!-- RANKING -->
+  <section id="s-rank">
+    <div id="lista-rank"></div>
+    <p class="mut" id="rank-vazio" hidden>Ainda não há dores. Clique em "Caçar agora" ou ligue o modo automático.</p>
+  </section>
+
+  <!-- RELATÓRIOS -->
+  <section id="s-rel" hidden>
+    <div id="lista-rel"></div>
+  </section>
+
+  <!-- FILA -->
+  <section id="s-fila" hidden>
+    <div class="box">
+      <div class="row">
+        <input class="grow" type="text" id="novo" placeholder="Novo nicho (ex.: oficina mecânica)">
+        <button id="add" class="primary">Adicionar</button>
+      </div>
+      <p class="mut" style="margin:10px 0 4px">Na fila (o primeiro é analisado a seguir). Quando a fila acaba, o agente pede novos nichos ao Gemini, setor por setor.</p>
+      <ul class="fila" id="ul-fila"></ul>
+      <p class="mut" id="fila-vazia" hidden>Fila vazia: o agente vai gerar novos nichos sozinho.</p>
+      <div class="row" style="margin-top:12px">
+        <button id="salvar" class="primary" disabled>Salvar fila</button>
+        <span class="mut" id="fila-msg"></span>
+      </div>
+    </div>
+    <div class="box">
+      <details>
+        <summary>Já analisados (<span id="n-vistos">0</span>)</summary>
+        <p class="mut" id="vistos-nota" style="margin:8px 0 0"></p>
+        <ul class="fila" id="ul-vistos"></ul>
+      </details>
+    </div>
+  </section>
+</main>
+
+<script>
+// Rede de segurança: se o painel principal falhar (arquivo incompleto, erro de sintaxe), o motivo aparece na tela.
+window.addEventListener("error", function (e) {
+  var s = document.getElementById("status");
+  if (s) s.textContent = "Erro no painel: " + (e.message || "desconhecido") + (e.lineno ? " (linha " + e.lineno + ")" : "");
+});
+</script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let ranking = { relatorios: 0, comentarios: 0, totalDores: 0, top: [] };
+let relatorios = [];   // {arquivo, dados}
+let estado = null;
+let validacoes = {};   // funil de validação, por chave da dor
+let reanalisar = new Set();
+let sujo = false;      // fila com alterações ainda não salvas
+let rodando = false;
+let automatico = false;
+let temporizador = null;
+let abaAtual = "rank";
+
+// ---------- utilitários ----------
+function el(tag, props = {}, ...filhos) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") e.className = v; else e[k] = v;
+  }
+  for (const f of filhos) e.append(f);
+  return e;
+}
+async function api(caminho, opcoes = {}) {
+  const r = await fetch(caminho, {
+    cache: "no-store",
+    // Sem isto, um servidor que não responde deixa o painel em "Carregando…" para sempre, sem aviso.
+    signal: AbortSignal.timeout(opcoes.body ? 150000 : 30000),
+    ...opcoes,
+    headers: { "x-requested-with": "painel", ...(opcoes.body ? { "content-type": "application/json" } : {}) },
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.erro || `Erro ${r.status}`);
+  return d;
+}
+function mostrarErro(msg) { $("erro").textContent = msg || ""; }
+function linkSeguro(url) {
+  try {
+    const u = new URL(url);
+    return ["www.youtube.com", "youtube.com", "youtu.be"].includes(u.hostname) && u.protocol === "https:" ? u.href : null;
+  } catch { return null; }
+}
+function baixar(nome, texto, tipo) {
+  const a = el("a", { href: URL.createObjectURL(new Blob([texto], { type: tipo })), download: nome });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function dataDoArquivo(nome) {
+  const m = nome.match(/^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})/);
+  if (!m) return nome;
+  const d = new Date(`${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`); // o nome do arquivo está em UTC
+  return isNaN(d) ? nome : d.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+}
+const hora = (iso) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+const dataHora = (iso) => new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+
+// ---------- abas ----------
+function aba(qual) {
+  abaAtual = qual;
+  $("s-rank").hidden = qual !== "rank";
+  $("s-rel").hidden = qual !== "rel";
+  $("s-fila").hidden = qual !== "fila";
+  $("filtros").hidden = qual === "fila";
+  $("t-rank").classList.toggle("on", qual === "rank");
+  $("t-rel").classList.toggle("on", qual === "rel");
+  $("t-fila").classList.toggle("on", qual === "fila");
+  desenhar();
+}
+$("t-rank").onclick = () => aba("rank");
+$("t-rel").onclick = () => aba("rel");
+$("t-fila").onclick = () => aba("fila");
+
+// ---------- carregamento ----------
+async function carregarTudo() {
+  if (location.protocol === "file:") {
+    mostrarErro("Abra este painel pelo endereço do site hospedado, não pelo arquivo no computador.");
+    $("status").textContent = "";
+    return;
+  }
+  mostrarErro("");
+  // O status vem primeiro e separado: mesmo que o ranking falhe ou demore, você vê o que o agente está fazendo.
+  try { await atualizarStatus(false); } catch (e) { mostrarErro(`Status: ${e.message}`); $("status").textContent = "Sem resposta do servidor."; }
+  try {
+    [ranking, relatorios, validacoes] = await Promise.all([api("/api/ranking"), api("/api/relatorios"), api("/api/validacoes")]);
+    if (!sujo) estado = await api("/api/estado");
+    desenhar();
+    desenharFila();
+  } catch (e) { mostrarErro(`Dados: ${e.message}`); }
+}
+
+function agendarStatus() {
+  clearTimeout(temporizador);
+  temporizador = setTimeout(() => atualizarStatus(true).catch(() => agendarStatus()), rodando ? 3000 : 20000);
+}
+
+async function atualizarStatus(recarregarSeMudou) {
+  let s;
+  try { s = await api("/api/status"); } catch (e) { agendarStatus(); throw e; }  // continua tentando mesmo se falhar
+  const antes = rodando;
+  rodando = s.rodando;
+  automatico = s.automatico;
+  $("cacar").disabled = rodando;
+  $("auto").textContent = automatico ? "Parar automático" : "Ligar automático";
+  $("auto").classList.toggle("on", automatico);
+  $("log-box").hidden = !s.log.length;
+  $("log").textContent = s.log.join("\n");
+  let txt;
+  if (rodando) txt = "Caçada em andamento…";
+  else if (s.ultimo && s.ultimo.fim) txt = `Última caçada: ${dataHora(s.ultimo.fim)} (${s.ultimo.codigo === 0 ? "concluída" : "com falha"}).${s.ultimo.codigo === 0 || !s.log.length ? "" : ` Motivo: ${s.log[s.log.length - 1]}`}`;
+  else txt = "Nenhuma caçada nesta sessão do servidor.";
+  if (automatico) {
+    const falta = s.proximo ? new Date(s.proximo) - Date.now() : 0;
+    txt += rodando || !s.proximo ? " Automático ligado." : falta < 90000 ? " Próxima automática em instantes." : ` Próxima automática às ${hora(s.proximo)}.`;
+  }
+  else txt += " Automático desligado.";
+  $("status").textContent = txt;
+  $("contagem").textContent = `${s.vistos} nichos analisados · ${s.fila} na fila · setor ${s.setor + 1}`;
+  agendarStatus();
+  if (recarregarSeMudou && antes && !rodando) await carregarTudo();
+}
+
+$("atualizar").onclick = carregarTudo;
+$("cacar").onclick = async () => {
+  mostrarErro("");
+  $("cacar").disabled = true;
+  try {
+    await api("/api/cacar", { method: "POST" });
+    await atualizarStatus(true);
+  } catch (e) { mostrarErro(e.message); await atualizarStatus(true).catch(() => {}); }
+};
+$("auto").onclick = async () => {
+  mostrarErro("");
+  try {
+    await api("/api/automatico", { method: "POST", body: JSON.stringify({ ligado: !automatico }) });
+    await atualizarStatus(true);
+  } catch (e) { mostrarErro(e.message); }
+};
+
+// ---------- ranking e relatórios ----------
+$("min").oninput = () => { $("min-v").textContent = $("min").value; desenhar(); };
+$("busca").oninput = desenhar;
+$("st").onchange = desenhar;
+
+const statusDe = (d) => (validacoes[d.chave] && validacoes[d.chave].status) || "nova";
+const NOMES_STATUS = { nova: "Nova", kit: "Kit gerado", testando: "Testando", validada: "Validada", descartada: "Descartada" };
+
+function passaFiltro(nicho, d) {
+  if (Number(d.pontuacao) < Number($("min").value)) return false;
+  const st = $("st").value;
+  if (st === "ativas" ? statusDe(d) === "descartada" : st && statusDe(d) !== st) return false;
+  const q = $("busca").value.trim().toLowerCase();
+  return !q || [nicho, d.dor, d.oferta].join(" ").toLowerCase().includes(q);
+}
+
+function blocoDor(x, nicho) {
+  const bloco = el("div", { class: "dor" });
+  bloco.append(
+    el("div", { class: "row" },
+      el("h3", { class: "grow", textContent: String(x.dor) }),
+      el("span", { class: "score", textContent: `${x.pontuacao}/10` })
+    )
+  );
+  const info = [`${x.pessoas} pessoas diferentes citaram`];
+  if (x.percentual != null && x.comentariosLidos) info.push(` (${x.percentual}% dos ${x.comentariosLidos} comentários)`);
+  bloco.append(el("div", { class: "mut" }, nicho ? el("span", { class: "tag", textContent: String(nicho), style: "margin-right:6px" }) : "", info.join("")));
+  // Separa o que foi medido nos comentários do que é palpite do Gemini.
+  const med = [];
+  if (x.frequencia != null) med.push(`Frequência (medida): ${x.frequencia}/10`);
+  if (x.percentualNeutro != null) med.push(`busca neutra: ${x.pessoasNeutras} pessoa(s), ${x.percentualNeutro}%`);
+  else if (x.frequencia != null) med.push("sem busca neutra (frequência pode estar inflada)");
+  bloco.append(el("div", { class: "mut", textContent: med.join(" · ") }));
+  if (x.estimadas) {
+    bloco.append(el("div", { class: "mut", textContent:
+      `Estimado pela IA (palpite, não é dado): urgência ${x.estimadas.urgencia} · disposição a pagar ${x.estimadas.disposicaoPagar} · facilidade de entrega ${x.estimadas.facilidadeEntrega}` }));
+  } else if (x.frequencia == null) {
+    bloco.append(el("div", { class: "mut", textContent: "Relatório antigo: a nota mistura frequência medida e palpites da IA." }));
+  }
+  bloco.append(
+    el("p", { style: "margin:8px 0 2px" }, el("b", { textContent: "Oferta: " }), String(x.oferta || "—")),
+    el("p", { style: "margin:2px 0" }, el("b", { textContent: "Teste em 7 dias: " }), String(x.testeEm7Dias || "—"))
+  );
+  if (x.chave) bloco.append(blocoValidacao(x, nicho || x.nicho));
+  if ((x.evidencias || []).length) {
+    const det = el("details", {}, el("summary", { textContent: `Ver ${x.evidencias.length} comentário(s)` }));
+    for (const ev of x.evidencias) {
+      const q = el("blockquote", { textContent: String(ev.trecho) });
+      const href = linkSeguro(ev.url);
+      if (href) q.append(" ", el("a", { href, target: "_blank", rel: "noopener noreferrer", textContent: "abrir" }));
+      det.append(q);
+    }
+    bloco.append(det);
+  }
+  return bloco;
+}
+
+// ---------- funil de validação ----------
+function listaTexto(titulo, itens) {
+  const d = el("div", {}, el("h4", { textContent: titulo }));
+  if (typeof itens === "string") { d.append(el("div", { textContent: itens })); return d; }
+  const ul = el("ul");
+  for (const i of itens) ul.append(el("li", { textContent: String(i) }));
+  d.append(ul);
+  return d;
+}
+
+function desenharKit(kit) {
+  const c = el("div", { class: "kit" });
+  const p = kit.pagina || {};
+  c.append(listaTexto("Página de captura (rascunho)", [p.titulo, p.subtitulo, ...(p.beneficios || []), `Botão: ${p.chamada || ""}`, `Aviso: ${p.aviso || ""}`].filter(Boolean)));
+  c.append(listaTexto("Perguntas para entrevista", kit.perguntasEntrevista || []));
+  c.append(listaTexto("Mensagem de abordagem", kit.mensagemAbordagem || "—"));
+  c.append(listaTexto("Onde encontrar essas pessoas", kit.onde || []));
+  c.append(listaTexto("Critério de sucesso", kit.criterioSucesso || "—"));
+  c.append(el("p", { class: "mut", textContent: "Rascunho gerado por IA: revise antes de usar. O resultado do teste só vale com pessoas reais." }));
+  return c;
+}
+
+function blocoValidacao(x, nicho) {
+  const v = validacoes[x.chave] || {};
+  const det = el("details", { class: "val" }, el("summary", { textContent: `Validar esta dor — status: ${NOMES_STATUS[v.status || "nova"]}` }));
+  const status = el("select");
+  for (const [k, n] of Object.entries(NOMES_STATUS)) status.append(el("option", { value: k, textContent: n }));
+  const campo = (rotulo, valor) => { const i = el("input", { type: "number", min: "0", step: "1", value: String(valor || 0) }); return [i, el("label", {}, rotulo + " ", i)]; };
+  const [iVis, lVis] = campo("Visitas na página", v.visitas);
+  const [iCad, lCad] = campo("Cadastros", v.cadastros);
+  const [iPre, lPre] = campo("Pré-vendas pagas", v.preVendas);
+  const notas = el("textarea", { value: v.notas || "", placeholder: "Entrevistas feitas, objeções, preço testado…" });
+  const msg = el("span", { class: "mut" });
+  const ver = el("p", { style: "margin:8px 0 0" });
+  const kitBox = el("div");
+  const pintar = (dado) => {
+    validacoes[x.chave] = dado;
+    ver.className = dado.veredito ? dado.veredito.tom : "mut";
+    ver.textContent = dado.veredito ? `Veredito sugerido: ${dado.veredito.texto}` : "";
+    det.querySelector("summary").textContent = `Validar esta dor — status: ${NOMES_STATUS[dado.status || "nova"]}`;
+    status.value = dado.status || "nova";
+    kitBox.replaceChildren();
+    if (dado.kit) kitBox.append(desenharKit(dado.kit));
+  };
+  const salvarV = el("button", { class: "primary", textContent: "Salvar", onclick: async () => {
+    msg.textContent = "Salvando…";
+    try {
+      pintar(await api("/api/validacoes", { method: "PUT", body: JSON.stringify({
+        nicho, dor: x.dor, status: status.value, visitas: iVis.value, cadastros: iCad.value, preVendas: iPre.value, notas: notas.value }) }));
+      msg.textContent = "Salvo.";
+    } catch (e) { msg.textContent = ""; mostrarErro(e.message); }
+  } });
+  const gerar = el("button", { textContent: v.kit ? "Gerar kit de novo" : "Gerar kit de validação", onclick: async () => {
+    gerar.disabled = true; msg.textContent = "Gerando kit… pode levar um minuto.";
+    try {
+      pintar(await api("/api/kit", { method: "POST", body: JSON.stringify({ nicho, dor: x.dor, oferta: x.oferta, testeEm7Dias: x.testeEm7Dias }) }));
+      msg.textContent = "Kit pronto.";
+    } catch (e) { msg.textContent = ""; mostrarErro(e.message); }
+    gerar.disabled = false;
+  } });
+  det.append(
+    el("p", { class: "mut", style: "margin:8px 0", textContent: "Funil: gerar kit → publicar a página e conversar com pessoas reais → digitar aqui os números reais. O veredito usa só esses números." }),
+    el("div", { class: "row" }, el("label", { class: "mut", textContent: "Status " }, status), gerar),
+    kitBox, el("div", {}, lVis, lCad, lPre), notas,
+    el("div", { class: "row", style: "margin-top:8px" }, salvarV, msg), ver
+  );
+
+  
+  pintar(Object.keys(v).length ? v : { status: "nova" });
+  return det;
+}
+
+function doresFiltradas() {
+  if (abaAtual === "rank") return ranking.top.filter((x) => passaFiltro(x.nicho, x)).map((x) => ({ nicho: x.nicho, ...x }));
+  const saida = [];
+  for (const r of relatorios) for (const d of r.dados.dores || []) if (passaFiltro(r.dados.nicho, d)) saida.push({ nicho: r.dados.nicho, arquivo: r.arquivo, ...d });
+  return saida;
+}
+
+function desenhar() {
+  if (abaAtual === "fila") return;
+  if (abaAtual === "rank") {
+    const lista = $("lista-rank");
+    lista.replaceChildren();
+    const vis = doresFiltradas();
+    $("rank-vazio").hidden = ranking.totalDores > 0;
+    $("resumo").textContent = `${ranking.relatorios} nichos com relatório, ${ranking.totalDores} dor(es) no total. Mostrando ${vis.length} (as 300 melhores).`;
+    for (const x of vis) {
+      const caixa = el("div", { class: "box" });
+      caixa.append(blocoDor(x, x.nicho));
+      lista.append(caixa);
+    }
+    return;
+  }
+  const lista = $("lista-rel");
+  lista.replaceChildren();
+  let totalDores = 0;
+  let nRel = 0;
+  for (const r of relatorios) {
+    const d = r.dados;
+    const dores = (d.dores || []).filter((x) => passaFiltro(d.nicho, x));
+    const q = $("busca").value.trim();
+    if (!dores.length && (q || Number($("min").value) > 0)) continue;
+    nRel++; totalDores += dores.length;
+    const caixa = el("div", { class: "box" });
+    caixa.append(
+      el("div", { class: "row" },
+        el("h2", { textContent: String(d.nicho), style: "margin:0;font-size:18px;flex:1" }),
+        el("span", { class: "tag", textContent: dataDoArquivo(r.arquivo) })
+      ),
+      el("p", { class: "mut", style: "margin:4px 0 8px", textContent: `${d.comentariosLidos ?? 0} comentários lidos` })
+    );
+    if (d.aviso) caixa.append(el("p", { class: "warn", textContent: String(d.aviso) }));
+    if (!dores.length && !d.aviso) caixa.append(el("p", { class: "mut", textContent: "Nenhuma dor com evidência suficiente." }));
+    for (const x of dores) caixa.append(blocoDor({ comentariosLidos: d.comentariosLidos, nicho: d.nicho, ...x }, ""));
+    lista.append(caixa);
+  }
+  $("resumo").textContent = `${nRel} relatório(s) recentes, ${totalDores} dor(es) exibida(s).`;
+}
+
+$("csv").onclick = () => {
+  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  // Colunas medidas e estimadas separadas; texto que começa com = + - @ ganha apóstrofo (evita fórmula no Excel).
+  const seguro = (v) => (/^[=+\-@\t\r]/.test(String(v ?? "")) ? `'${v}` : v);
+  const linhas = [["nicho", "dor", "status", "pontuacao", "frequencia_medida", "pessoas", "pessoas_busca_neutra",
+    "urgencia_estimada", "pagar_estimado", "entrega_estimada", "oferta", "teste_7_dias", "arquivo"].join(",")];
+  for (const d of doresFiltradas()) {
+    const e = d.estimadas || {};
+    linhas.push([d.nicho, d.dor, statusDe(d), d.pontuacao, d.frequencia, d.pessoas, d.pessoasNeutras,
+      e.urgencia, e.disposicaoPagar, e.facilidadeEntrega, d.oferta, d.testeEm7Dias, d.arquivo].map((v) => esc(seguro(v))).join(","));
+  }
+  baixar("dores.csv", "﻿" + linhas.join("\n"), "text/csv;charset=utf-8");
+};
+
+// ---------- fila ----------
+function marcarSujo() {
+  sujo = true;
+  $("salvar").disabled = false;
+  $("fila-msg").textContent = "Alterações não salvas.";
+  desenharFila();
+}
+
+function desenharFila() {
+  if (!estado) return;
+  const ul = $("ul-fila");
+  ul.replaceChildren();
+  $("fila-vazia").hidden = estado.fila.length > 0;
+  const mostrar = estado.fila.slice(0, 300);
+  mostrar.forEach((n, i) => {
+    const mover = (delta) => {
+      const j = i + delta;
+      if (j < 0 || j >= estado.fila.length) return;
+      [estado.fila[i], estado.fila[j]] = [estado.fila[j], estado.fila[i]];
+      marcarSujo();
+    };
+    ul.append(el("li", {},
+      el("span", { class: "n", textContent: String(n) }),
+      el("button", { textContent: "↑", title: "Subir", disabled: i === 0, onclick: () => mover(-1) }),
+      el("button", { textContent: "↓", title: "Descer", disabled: i === estado.fila.length - 1, onclick: () => mover(1) }),
+      el("button", { textContent: "Remover", onclick: () => { estado.fila.splice(i, 1); marcarSujo(); } })
+    ));
+  });
+  if (estado.fila.length > mostrar.length) ul.append(el("li", { class: "mut", textContent: `… e mais ${estado.fila.length - mostrar.length} na fila.` }));
+  $("n-vistos").textContent = estado.vistos.length;
+  const recentes = estado.vistos.slice(-200).reverse();
+  $("vistos-nota").textContent = estado.vistos.length > recentes.length ? `Mostrando os ${recentes.length} mais recentes.` : "";
+  const uv = $("ul-vistos");
+  uv.replaceChildren();
+  recentes.forEach((n) => uv.append(el("li", {},
+    el("span", { class: "n", textContent: String(n) }),
+    el("button", { textContent: "Reanalisar", onclick: () => {
+      if (!estado.fila.includes(n)) estado.fila.push(n);
+      estado.vistos = estado.vistos.filter((v) => v !== n);
+      reanalisar.add(n);
+      marcarSujo();
+    } })
+  )));
+}
+
+function adicionar() {
+  const n = $("novo").value.trim();
+  if (!n || !estado) return;
+  if (!estado.fila.includes(n)) estado.fila.push(n);
+  if (estado.vistos.includes(n)) { estado.vistos = estado.vistos.filter((v) => v !== n); reanalisar.add(n); }
+  $("novo").value = "";
+  marcarSujo();
+}
+$("add").onclick = adicionar;
+$("novo").onkeydown = (e) => { if (e.key === "Enter") adicionar(); };
+
+$("salvar").onclick = async () => {
+  $("salvar").disabled = true;
+  try {
+    estado = await api("/api/estado", { method: "PUT", body: JSON.stringify({ fila: estado.fila, reanalisar: [...reanalisar] }) });
+    sujo = false;
+    reanalisar = new Set();
+    $("fila-msg").textContent = "Fila salva.";
+    desenharFila();
+  } catch (e) {
+    $("fila-msg").textContent = "";
+    mostrarErro(e.message);
+    $("salvar").disabled = false;
+  }
+};
+
+aba("rank");
+carregarTudo();
+window.__painelOk = true;
+</script>
+<script>
+// Se chegou aqui sem o painel ter iniciado, o script principal não rodou por inteiro.
+if (!window.__painelOk) {
+  var st = document.getElementById("status");
+  if (st && st.textContent === "Carregando…") st.textContent = "O painel não iniciou: o arquivo index.html no site está incompleto ou foi alterado. Envie o arquivo de novo, inteiro.";
+}
+</script>
+</body>
+</html>
