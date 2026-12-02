@@ -21,18 +21,32 @@ function youtube(recurso, parametros) {
   });
 }
 
+// Erros temporários do Gemini (sobrecarga, limite por minuto): tenta de novo com espera crescente.
+const TEMPORARIOS = [429, 500, 502, 503, 504];
+const ESPERAS_MS = [5000, 15000, 30000, 60000];
+
 async function gemini(instrucao) {
-  const dados = await pedirJSON(
-    `https://generativelanguage.googleapis.com/v1beta/models/${MODELO}:generateContent`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: instrucao }] }],
-        generationConfig: { responseMimeType: "application/json" },
-      }),
+  let dados;
+  for (let tentativa = 0; ; tentativa++) {
+    try {
+      dados = await pedirJSON(
+        `https://generativelanguage.googleapis.com/v1beta/models/${MODELO}:generateContent`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: instrucao }] }],
+            generationConfig: { responseMimeType: "application/json" },
+          }),
+        }
+      );
+      break;
+    } catch (e) {
+      if (!TEMPORARIOS.includes(e.status) || tentativa >= ESPERAS_MS.length) throw e;
+      console.log(`Gemini indisponível (${e.status}). Nova tentativa em ${ESPERAS_MS[tentativa] / 1000}s...`);
+      await new Promise((r) => setTimeout(r, ESPERAS_MS[tentativa]));
     }
-  );
+  }
   const partes = dados.candidates?.[0]?.content?.parts || [];
   const texto = partes.filter((p) => !p.thought).map((p) => p.text || "").join("");
   if (!texto) throw new Error("O Gemini não devolveu resposta.");
