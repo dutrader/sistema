@@ -6,8 +6,10 @@ const path = require("path");
 const { cacarDores, sugerirNichos } = require("./cacador");
 
 const HORAS = Math.max(1, Number(process.env.INTERVALO_HORAS) || 6);
-const PASTA = path.join(__dirname, "relatorios");
-const ESTADO = path.join(__dirname, "estado.json");
+// DADOS_DIR permite guardar relatórios e estado em um disco persistente da hospedagem.
+const BASE = process.env.DADOS_DIR || __dirname;
+const PASTA = path.join(BASE, "relatorios");
+const ESTADO = path.join(BASE, "estado.json");
 
 function lerEstado() {
   if (!fs.existsSync(ESTADO)) {
