@@ -10,6 +10,8 @@ const MIN_PESSOAS = Math.max(2, Number(process.env.MIN_PESSOAS) || 5);
 // "dificuldades" já atraem gente reclamando, o que infla a frequência; a busca neutra serve de comparação.
 // Custa mais 100 unidades de cota por nicho. BUSCA_NEUTRA=0 desliga.
 const BUSCA_NEUTRA = process.env.BUSCA_NEUTRA !== "0";
+// Vídeos lidos ao mesmo tempo dentro de um nicho.
+const PARALELO = Math.min(20, Math.max(1, Number(process.env.COMENTARIOS_PARALELO) || 10));
 // Pesos da pontuação final (somam 1). Só a frequência é medida; as outras três são estimativas do Gemini.
 const PESO = { frequencia: 0.4, urgencia: 0.2, disposicaoPagar: 0.2, facilidadeEntrega: 0.2 };
 
@@ -144,15 +146,18 @@ async function buscarVideos(q, quantos) {
 
 async function coletarComentarios(nicho) {
   const nNeutros = BUSCA_NEUTRA ? Math.floor(VIDEOS / 2) : 0;
-  const viesados = await buscarVideos(`${nicho} dificuldades`, VIDEOS - nNeutros);
-  const neutros = nNeutros ? await buscarVideos(nicho, nNeutros) : [];
+  // As duas buscas de vídeos não dependem uma da outra: rodam juntas.
+  const [viesados, neutros] = await Promise.all([
+    buscarVideos(`${nicho} dificuldades`, VIDEOS - nNeutros),
+    nNeutros ? buscarVideos(nicho, nNeutros) : [],
+  ]);
   // Cada vídeo fica com uma só origem; se a busca neutra repetir um vídeo, ele conta como enviesado.
   const alvos = [...new Set(viesados)].map((id) => ({ id, origem: "enviesada" }));
   const ja = new Set(alvos.map((a) => a.id));
   for (const id of new Set(neutros)) if (!ja.has(id)) alvos.push({ id, origem: "neutra" });
   // Alvo por vídeo: espalha os comentários entre vários vídeos, para não depender de um só.
   const alvo = Math.ceil(MAX_COMENTARIOS / Math.max(1, alvos.length));
-  const porVideo = await emParalelo(alvos, 5, (a) => comentariosDoVideo(a.id, alvo));
+  const porVideo = await emParalelo(alvos, PARALELO, (a) => comentariosDoVideo(a.id, alvo));
   // Intercala as duas origens para que o corte final em MAX_COMENTARIOS não elimine só uma delas.
   const intercalado = [];
   for (let k = 0; porVideo.some((l) => k < l.length); k++) {
