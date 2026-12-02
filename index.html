@@ -48,6 +48,15 @@
   pre { margin: 8px 0 0; padding: 10px; background: var(--bg); border-radius: 8px; font-size: 12px;
         white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; }
   a { color: var(--ac); }
+  .ok { color: var(--ac); font-weight: 600; }
+  select, input[type=number], textarea { font: inherit; padding: 7px 8px; border-radius: 8px;
+         border: 1px solid var(--bd); background: var(--bg); color: var(--txt); max-width: 100%; }
+  input[type=number] { width: 110px; }
+  textarea { width: 100%; min-height: 60px; }
+  .val { margin-top: 10px; padding: 10px; border: 1px dashed var(--bd); border-radius: 8px; }
+  .val label { display: inline-block; margin: 4px 10px 4px 0; font-size: 13px; color: var(--mut); }
+  .kit h4 { margin: 10px 0 2px; font-size: 14px; }
+  .kit ul { margin: 2px 0; padding-left: 20px; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -85,6 +94,17 @@
       </label>
       <label class="grow">Buscar
         <input type="text" id="busca" placeholder="nicho, dor ou oferta">
+      </label>
+      <label class="grow">Status
+        <select id="st" style="width:100%">
+          <option value="ativas">Todas, menos descartadas</option>
+          <option value="">Todas</option>
+          <option value="nova">Novas</option>
+          <option value="kit">Com kit</option>
+          <option value="testando">Testando</option>
+          <option value="validada">Validadas</option>
+          <option value="descartada">Descartadas</option>
+        </select>
       </label>
       <button id="csv">Baixar CSV</button>
     </div>
@@ -133,6 +153,7 @@ const $ = (id) => document.getElementById(id);
 let ranking = { relatorios: 0, comentarios: 0, totalDores: 0, top: [] };
 let relatorios = [];   // {arquivo, dados}
 let estado = null;
+let validacoes = {};   // funil de validação, por chave da dor
 let reanalisar = new Set();
 let sujo = false;      // fila com alterações ainda não salvas
 let rodando = false;
@@ -205,7 +226,7 @@ async function carregarTudo() {
   }
   try {
     mostrarErro("");
-    [ranking, relatorios] = await Promise.all([api("/api/ranking"), api("/api/relatorios")]);
+    [ranking, relatorios, validacoes] = await Promise.all([api("/api/ranking"), api("/api/relatorios"), api("/api/validacoes")]);
     if (!sujo) estado = await api("/api/estado");
     desenhar();
     desenharFila();
@@ -263,9 +284,15 @@ $("auto").onclick = async () => {
 // ---------- ranking e relatórios ----------
 $("min").oninput = () => { $("min-v").textContent = $("min").value; desenhar(); };
 $("busca").oninput = desenhar;
+$("st").onchange = desenhar;
+
+const statusDe = (d) => (validacoes[d.chave] && validacoes[d.chave].status) || "nova";
+const NOMES_STATUS = { nova: "Nova", kit: "Kit gerado", testando: "Testando", validada: "Validada", descartada: "Descartada" };
 
 function passaFiltro(nicho, d) {
   if (Number(d.pontuacao) < Number($("min").value)) return false;
+  const st = $("st").value;
+  if (st === "ativas" ? statusDe(d) === "descartada" : st && statusDe(d) !== st) return false;
   const q = $("busca").value.trim().toLowerCase();
   return !q || [nicho, d.dor, d.oferta].join(" ").toLowerCase().includes(q);
 }
@@ -281,10 +308,23 @@ function blocoDor(x, nicho) {
   const info = [`${x.pessoas} pessoas diferentes citaram`];
   if (x.percentual != null && x.comentariosLidos) info.push(` (${x.percentual}% dos ${x.comentariosLidos} comentários)`);
   bloco.append(el("div", { class: "mut" }, nicho ? el("span", { class: "tag", textContent: String(nicho), style: "margin-right:6px" }) : "", info.join("")));
+  // Separa o que foi medido nos comentários do que é palpite do Gemini.
+  const med = [];
+  if (x.frequencia != null) med.push(`Frequência (medida): ${x.frequencia}/10`);
+  if (x.percentualNeutro != null) med.push(`busca neutra: ${x.pessoasNeutras} pessoa(s), ${x.percentualNeutro}%`);
+  else if (x.frequencia != null) med.push("sem busca neutra (frequência pode estar inflada)");
+  bloco.append(el("div", { class: "mut", textContent: med.join(" · ") }));
+  if (x.estimadas) {
+    bloco.append(el("div", { class: "mut", textContent:
+      `Estimado pela IA (palpite, não é dado): urgência ${x.estimadas.urgencia} · disposição a pagar ${x.estimadas.disposicaoPagar} · facilidade de entrega ${x.estimadas.facilidadeEntrega}` }));
+  } else if (x.frequencia == null) {
+    bloco.append(el("div", { class: "mut", textContent: "Relatório antigo: a nota mistura frequência medida e palpites da IA." }));
+  }
   bloco.append(
     el("p", { style: "margin:8px 0 2px" }, el("b", { textContent: "Oferta: " }), String(x.oferta || "—")),
     el("p", { style: "margin:2px 0" }, el("b", { textContent: "Teste em 7 dias: " }), String(x.testeEm7Dias || "—"))
   );
+  if (x.chave) bloco.append(blocoValidacao(x, nicho || x.nicho));
   if ((x.evidencias || []).length) {
     const det = el("details", {}, el("summary", { textContent: `Ver ${x.evidencias.length} comentário(s)` }));
     for (const ev of x.evidencias) {
@@ -296,6 +336,76 @@ function blocoDor(x, nicho) {
     bloco.append(det);
   }
   return bloco;
+}
+
+// ---------- funil de validação ----------
+function listaTexto(titulo, itens) {
+  const d = el("div", {}, el("h4", { textContent: titulo }));
+  if (typeof itens === "string") { d.append(el("div", { textContent: itens })); return d; }
+  const ul = el("ul");
+  for (const i of itens) ul.append(el("li", { textContent: String(i) }));
+  d.append(ul);
+  return d;
+}
+
+function desenharKit(kit) {
+  const c = el("div", { class: "kit" });
+  const p = kit.pagina || {};
+  c.append(listaTexto("Página de captura (rascunho)", [p.titulo, p.subtitulo, ...(p.beneficios || []), `Botão: ${p.chamada || ""}`, `Aviso: ${p.aviso || ""}`].filter(Boolean)));
+  c.append(listaTexto("Perguntas para entrevista", kit.perguntasEntrevista || []));
+  c.append(listaTexto("Mensagem de abordagem", kit.mensagemAbordagem || "—"));
+  c.append(listaTexto("Onde encontrar essas pessoas", kit.onde || []));
+  c.append(listaTexto("Critério de sucesso", kit.criterioSucesso || "—"));
+  c.append(el("p", { class: "mut", textContent: "Rascunho gerado por IA: revise antes de usar. O resultado do teste só vale com pessoas reais." }));
+  return c;
+}
+
+function blocoValidacao(x, nicho) {
+  const v = validacoes[x.chave] || {};
+  const det = el("details", { class: "val" }, el("summary", { textContent: `Validar esta dor — status: ${NOMES_STATUS[v.status || "nova"]}` }));
+  const status = el("select");
+  for (const [k, n] of Object.entries(NOMES_STATUS)) status.append(el("option", { value: k, textContent: n }));
+  const campo = (rotulo, valor) => { const i = el("input", { type: "number", min: "0", step: "1", value: String(valor || 0) }); return [i, el("label", {}, rotulo + " ", i)]; };
+  const [iVis, lVis] = campo("Visitas na página", v.visitas);
+  const [iCad, lCad] = campo("Cadastros", v.cadastros);
+  const [iPre, lPre] = campo("Pré-vendas pagas", v.preVendas);
+  const notas = el("textarea", { value: v.notas || "", placeholder: "Entrevistas feitas, objeções, preço testado…" });
+  const msg = el("span", { class: "mut" });
+  const ver = el("p", { style: "margin:8px 0 0" });
+  const kitBox = el("div");
+  const pintar = (dado) => {
+    validacoes[x.chave] = dado;
+    ver.className = dado.veredito ? dado.veredito.tom : "mut";
+    ver.textContent = dado.veredito ? `Veredito sugerido: ${dado.veredito.texto}` : "";
+    det.querySelector("summary").textContent = `Validar esta dor — status: ${NOMES_STATUS[dado.status || "nova"]}`;
+    status.value = dado.status || "nova";
+    kitBox.replaceChildren();
+    if (dado.kit) kitBox.append(desenharKit(dado.kit));
+  };
+  const salvarV = el("button", { class: "primary", textContent: "Salvar", onclick: async () => {
+    msg.textContent = "Salvando…";
+    try {
+      pintar(await api("/api/validacoes", { method: "PUT", body: JSON.stringify({
+        nicho, dor: x.dor, status: status.value, visitas: iVis.value, cadastros: iCad.value, preVendas: iPre.value, notas: notas.value }) }));
+      msg.textContent = "Salvo.";
+    } catch (e) { msg.textContent = ""; mostrarErro(e.message); }
+  } });
+  const gerar = el("button", { textContent: v.kit ? "Gerar kit de novo" : "Gerar kit de validação", onclick: async () => {
+    gerar.disabled = true; msg.textContent = "Gerando kit… pode levar um minuto.";
+    try {
+      pintar(await api("/api/kit", { method: "POST", body: JSON.stringify({ nicho, dor: x.dor, oferta: x.oferta, testeEm7Dias: x.testeEm7Dias }) }));
+      msg.textContent = "Kit pronto.";
+    } catch (e) { msg.textContent = ""; mostrarErro(e.message); }
+    gerar.disabled = false;
+  } });
+  det.append(
+    el("p", { class: "mut", style: "margin:8px 0", textContent: "Funil: gerar kit → publicar a página e conversar com pessoas reais → digitar aqui os números reais. O veredito usa só esses números." }),
+    el("div", { class: "row" }, el("label", { class: "mut", textContent: "Status " }, status), gerar),
+    kitBox, el("div", {}, lVis, lCad, lPre), notas,
+    el("div", { class: "row", style: "margin-top:8px" }, salvarV, msg), ver
+  );
+  pintar(Object.keys(v).length ? v : { status: "nova" });
+  return det;
 }
 
 function doresFiltradas() {
@@ -316,117 +426,4 @@ function desenhar() {
     for (const x of vis) {
       const caixa = el("div", { class: "box" });
       caixa.append(blocoDor(x, x.nicho));
-      lista.append(caixa);
-    }
-    return;
-  }
-  const lista = $("lista-rel");
-  lista.replaceChildren();
-  let totalDores = 0;
-  let nRel = 0;
-  for (const r of relatorios) {
-    const d = r.dados;
-    const dores = (d.dores || []).filter((x) => passaFiltro(d.nicho, x));
-    const q = $("busca").value.trim();
-    if (!dores.length && (q || Number($("min").value) > 0)) continue;
-    nRel++; totalDores += dores.length;
-    const caixa = el("div", { class: "box" });
-    caixa.append(
-      el("div", { class: "row" },
-        el("h2", { textContent: String(d.nicho), style: "margin:0;font-size:18px;flex:1" }),
-        el("span", { class: "tag", textContent: dataDoArquivo(r.arquivo) })
-      ),
-      el("p", { class: "mut", style: "margin:4px 0 8px", textContent: `${d.comentariosLidos ?? 0} comentários lidos` })
-    );
-    if (d.aviso) caixa.append(el("p", { class: "warn", textContent: String(d.aviso) }));
-    if (!dores.length && !d.aviso) caixa.append(el("p", { class: "mut", textContent: "Nenhuma dor com evidência suficiente." }));
-    for (const x of dores) caixa.append(blocoDor({ comentariosLidos: d.comentariosLidos, ...x }, ""));
-    lista.append(caixa);
-  }
-  $("resumo").textContent = `${nRel} relatório(s) recentes, ${totalDores} dor(es) exibida(s).`;
-}
-
-$("csv").onclick = () => {
-  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const linhas = [["nicho", "dor", "pontuacao", "pessoas", "oferta", "teste_7_dias", "arquivo"].join(",")];
-  for (const d of doresFiltradas())
-    linhas.push([d.nicho, d.dor, d.pontuacao, d.pessoas, d.oferta, d.testeEm7Dias, d.arquivo].map(esc).join(","));
-  baixar("dores.csv", "﻿" + linhas.join("\n"), "text/csv;charset=utf-8");
-};
-
-// ---------- fila ----------
-function marcarSujo() {
-  sujo = true;
-  $("salvar").disabled = false;
-  $("fila-msg").textContent = "Alterações não salvas.";
-  desenharFila();
-}
-
-function desenharFila() {
-  if (!estado) return;
-  const ul = $("ul-fila");
-  ul.replaceChildren();
-  $("fila-vazia").hidden = estado.fila.length > 0;
-  const mostrar = estado.fila.slice(0, 300);
-  mostrar.forEach((n, i) => {
-    const mover = (delta) => {
-      const j = i + delta;
-      if (j < 0 || j >= estado.fila.length) return;
-      [estado.fila[i], estado.fila[j]] = [estado.fila[j], estado.fila[i]];
-      marcarSujo();
-    };
-    ul.append(el("li", {},
-      el("span", { class: "n", textContent: String(n) }),
-      el("button", { textContent: "↑", title: "Subir", disabled: i === 0, onclick: () => mover(-1) }),
-      el("button", { textContent: "↓", title: "Descer", disabled: i === estado.fila.length - 1, onclick: () => mover(1) }),
-      el("button", { textContent: "Remover", onclick: () => { estado.fila.splice(i, 1); marcarSujo(); } })
-    ));
-  });
-  if (estado.fila.length > mostrar.length) ul.append(el("li", { class: "mut", textContent: `… e mais ${estado.fila.length - mostrar.length} na fila.` }));
-  $("n-vistos").textContent = estado.vistos.length;
-  const recentes = estado.vistos.slice(-200).reverse();
-  $("vistos-nota").textContent = estado.vistos.length > recentes.length ? `Mostrando os ${recentes.length} mais recentes.` : "";
-  const uv = $("ul-vistos");
-  uv.replaceChildren();
-  recentes.forEach((n) => uv.append(el("li", {},
-    el("span", { class: "n", textContent: String(n) }),
-    el("button", { textContent: "Reanalisar", onclick: () => {
-      if (!estado.fila.includes(n)) estado.fila.push(n);
-      estado.vistos = estado.vistos.filter((v) => v !== n);
-      reanalisar.add(n);
-      marcarSujo();
-    } })
-  )));
-}
-
-function adicionar() {
-  const n = $("novo").value.trim();
-  if (!n || !estado) return;
-  if (!estado.fila.includes(n)) estado.fila.push(n);
-  if (estado.vistos.includes(n)) { estado.vistos = estado.vistos.filter((v) => v !== n); reanalisar.add(n); }
-  $("novo").value = "";
-  marcarSujo();
-}
-$("add").onclick = adicionar;
-$("novo").onkeydown = (e) => { if (e.key === "Enter") adicionar(); };
-
-$("salvar").onclick = async () => {
-  $("salvar").disabled = true;
-  try {
-    estado = await api("/api/estado", { method: "PUT", body: JSON.stringify({ fila: estado.fila, reanalisar: [...reanalisar] }) });
-    sujo = false;
-    reanalisar = new Set();
-    $("fila-msg").textContent = "Fila salva.";
-    desenharFila();
-  } catch (e) {
-    $("fila-msg").textContent = "";
-    mostrarErro(e.message);
-    $("salvar").disabled = false;
-  }
-};
-
-aba("rank");
-carregarTudo();
-</script>
-</body>
-</html>
+      lista.append(cai
