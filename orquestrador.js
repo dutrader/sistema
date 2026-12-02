@@ -13,7 +13,7 @@ const ESTADO = path.join(BASE, "estado.json");
 
 function lerEstado() {
   if (!fs.existsSync(ESTADO)) {
-    return { fila: ["salão de beleza", "clínica odontológica pequena", "confeitaria caseira"], vistos: [], falhas: 0 };
+    return { fila: ["salão de beleza", "clínica odontológica pequena", "confeitaria caseira"], vistos: [], falhas: 0, setor: 0 };
   }
   return JSON.parse(fs.readFileSync(ESTADO, "utf8"));
 }
@@ -37,7 +37,10 @@ async function ciclo() {
   limparAntigos();
   const estado = lerEstado();
   if (!estado.fila.length) {
-    const novos = await sugerirNichos(estado.vistos);
+    // Cada refil percorre um setor diferente; o contador avança mesmo se nada novo vier.
+    const indice = Number(estado.setor) || 0;
+    const novos = await sugerirNichos(estado.vistos, indice);
+    estado.setor = indice + 1;
     estado.fila = novos.filter((n) => !estado.vistos.includes(n));
     salvar(ESTADO, estado);
     if (!estado.fila.length) return console.log("Nenhum nicho novo neste ciclo.");
