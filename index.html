@@ -148,6 +148,13 @@
 </main>
 
 <script>
+// Rede de segurança: se o painel principal falhar (arquivo incompleto, erro de sintaxe), o motivo aparece na tela.
+window.addEventListener("error", function (e) {
+  var s = document.getElementById("status");
+  if (s) s.textContent = "Erro no painel: " + (e.message || "desconhecido") + (e.lineno ? " (linha " + e.lineno + ")" : "");
+});
+</script>
+<script>
 "use strict";
 const $ = (id) => document.getElementById(id);
 let ranking = { relatorios: 0, comentarios: 0, totalDores: 0, top: [] };
@@ -173,6 +180,8 @@ function el(tag, props = {}, ...filhos) {
 async function api(caminho, opcoes = {}) {
   const r = await fetch(caminho, {
     cache: "no-store",
+    // Sem isto, um servidor que não responde deixa o painel em "Carregando…" para sempre, sem aviso.
+    signal: AbortSignal.timeout(opcoes.body ? 150000 : 30000),
     ...opcoes,
     headers: { "x-requested-with": "painel", ...(opcoes.body ? { "content-type": "application/json" } : {}) },
   });
@@ -224,14 +233,15 @@ async function carregarTudo() {
     $("status").textContent = "";
     return;
   }
+  mostrarErro("");
+  // O status vem primeiro e separado: mesmo que o ranking falhe ou demore, você vê o que o agente está fazendo.
+  try { await atualizarStatus(false); } catch (e) { mostrarErro(`Status: ${e.message}`); $("status").textContent = "Sem resposta do servidor."; }
   try {
-    mostrarErro("");
     [ranking, relatorios, validacoes] = await Promise.all([api("/api/ranking"), api("/api/relatorios"), api("/api/validacoes")]);
     if (!sujo) estado = await api("/api/estado");
     desenhar();
     desenharFila();
-    await atualizarStatus(false);
-  } catch (e) { mostrarErro(e.message); }
+  } catch (e) { mostrarErro(`Dados: ${e.message}`); }
 }
 
 function agendarStatus() {
@@ -240,7 +250,8 @@ function agendarStatus() {
 }
 
 async function atualizarStatus(recarregarSeMudou) {
-  const s = await api("/api/status");
+  let s;
+  try { s = await api("/api/status"); } catch (e) { agendarStatus(); throw e; }  // continua tentando mesmo se falhar
   const antes = rodando;
   rodando = s.rodando;
   automatico = s.automatico;
@@ -251,7 +262,7 @@ async function atualizarStatus(recarregarSeMudou) {
   $("log").textContent = s.log.join("\n");
   let txt;
   if (rodando) txt = "Caçada em andamento…";
-  else if (s.ultimo && s.ultimo.fim) txt = `Última caçada: ${dataHora(s.ultimo.fim)} (${s.ultimo.codigo === 0 ? "concluída" : "com falha"}).`;
+  else if (s.ultimo && s.ultimo.fim) txt = `Última caçada: ${dataHora(s.ultimo.fim)} (${s.ultimo.codigo === 0 ? "concluída" : "com falha"}).${s.ultimo.codigo === 0 || !s.log.length ? "" : ` Motivo: ${s.log[s.log.length - 1]}`}`;
   else txt = "Nenhuma caçada nesta sessão do servidor.";
   if (automatico) {
     const falta = s.proximo ? new Date(s.proximo) - Date.now() : 0;
@@ -404,26 +415,4 @@ function blocoValidacao(x, nicho) {
     kitBox, el("div", {}, lVis, lCad, lPre), notas,
     el("div", { class: "row", style: "margin-top:8px" }, salvarV, msg), ver
   );
-  pintar(Object.keys(v).length ? v : { status: "nova" });
-  return det;
-}
-
-function doresFiltradas() {
-  if (abaAtual === "rank") return ranking.top.filter((x) => passaFiltro(x.nicho, x)).map((x) => ({ nicho: x.nicho, ...x }));
-  const saida = [];
-  for (const r of relatorios) for (const d of r.dados.dores || []) if (passaFiltro(r.dados.nicho, d)) saida.push({ nicho: r.dados.nicho, arquivo: r.arquivo, ...d });
-  return saida;
-}
-
-function desenhar() {
-  if (abaAtual === "fila") return;
-  if (abaAtual === "rank") {
-    const lista = $("lista-rank");
-    lista.replaceChildren();
-    const vis = doresFiltradas();
-    $("rank-vazio").hidden = ranking.totalDores > 0;
-    $("resumo").textContent = `${ranking.relatorios} nichos com relatório, ${ranking.totalDores} dor(es) no total. Mostrando ${vis.length} (as 300 melhores).`;
-    for (const x of vis) {
-      const caixa = el("div", { class: "box" });
-      caixa.append(blocoDor(x, x.nicho));
-      lista.append(cai
+  pintar(Object.keys(v).length ? v : {
