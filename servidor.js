@@ -12,9 +12,9 @@ const PORTA = Number(process.env.PORT) || 3000;
 const BASE = process.env.DADOS_DIR || __dirname;
 const PASTA = path.join(BASE, "relatorios");
 const ESTADO = path.join(BASE, "estado.json");
-const PAUSA_MIN = Math.max(1, Number(process.env.PAUSA_MINUTOS) || 5);   // entre uma caçada e outra
-const ESPERA_COTA_MIN = Math.max(5, Number(process.env.ESPERA_COTA_MINUTOS) || 60); // quando a cota diária acaba
-const ESPERA_ERRO_MIN = 15;                                              // outros erros
+const PAUSA_S = Math.max(2, Number(process.env.PAUSA_SEGUNDOS) || 10);   // entre uma caçada e outra
+const ESPERA_COTA_S = Math.max(300, (Number(process.env.ESPERA_COTA_MINUTOS) || 30) * 60); // quando a cota diária acaba
+const ESPERA_ERRO_S = 180;                                               // outros erros
 const USUARIO = process.env.USUARIO || "admin";
 const SENHA = process.env.SENHA || "";
 
@@ -103,7 +103,7 @@ function ranking() {
     if (!d) continue;
     relatorios++;
     comentarios += Number(d.comentariosLidos) || 0;
-    for (const x of Array.isArray(d.dores) ? d.dores : []) dores.push({ nicho: d.nicho, arquivo, ...x });
+    for (const x of Array.isArray(d.dores) ? d.dores : []) dores.push({ nicho: d.nicho, arquivo, comentariosLidos: d.comentariosLidos, ...x });
   }
   dores.sort((a, b) => Number(b.pontuacao) - Number(a.pontuacao));
   cacheRanking = { t: Date.now(), v: { relatorios, comentarios, totalDores: dores.length, top: dores.slice(0, 300) } };
@@ -153,22 +153,22 @@ let automatico = process.env.AUTOMATICO === "1";
 let temporizador = null;
 let proximo = null;
 
-function agendar(minutos) {
+function agendar(segundos) {
   clearTimeout(temporizador);
   if (!automatico) { proximo = null; return; }
-  proximo = new Date(Date.now() + minutos * 60000).toISOString();
-  temporizador = setTimeout(laco, minutos * 60000);
+  proximo = new Date(Date.now() + segundos * 1000).toISOString();
+  temporizador = setTimeout(laco, segundos * 1000);
 }
 
 function laco() {
   proximo = null;
   if (!automatico) return;
-  if (rodando) return agendar(1);
+  if (rodando) return agendar(5);
   rodarCiclo("automático", (codigo) => {
-    if (codigo === 0) return agendar(PAUSA_MIN);
+    if (codigo === 0) return agendar(PAUSA_S);
     // Cota diária esgotada (YouTube ou Gemini): espera mais antes de tentar de novo.
     const cota = /quota|exceeded|rate limit|RESOURCE_EXHAUSTED/i.test(log.join(" "));
-    agendar(cota ? ESPERA_COTA_MIN : ESPERA_ERRO_MIN);
+    agendar(cota ? ESPERA_COTA_S : ESPERA_ERRO_S);
   });
 }
 
@@ -176,7 +176,7 @@ function definirAutomatico(ligado) {
   automatico = ligado;
   clearTimeout(temporizador);
   proximo = null;
-  if (ligado) agendar(0.1); // começa em alguns segundos
+  if (ligado) agendar(3); // começa em alguns segundos
 }
 
 // ---------- HTTP ----------
@@ -235,7 +235,7 @@ const servidor = http.createServer(async (req, res) => {
     if (req.method === "GET" && rota === "/api/status") {
       return json(res, 200, {
         rodando, ultimo, log, automatico, proximo,
-        pausaMinutos: PAUSA_MIN, ...resumoEstado(),
+        pausaSegundos: PAUSA_S, ...resumoEstado(),
       });
     }
     if (rota === "/api/estado" && req.method === "GET") return json(res, 200, lerEstado());
@@ -281,7 +281,7 @@ const servidor = http.createServer(async (req, res) => {
 servidor.listen(PORTA, "0.0.0.0", () => {
   console.log(`Painel no ar na porta ${PORTA}. Usuário: ${USUARIO}. Dados em: ${BASE}`);
   if (automatico) {
-    console.log(`Modo automático ligado: nova caçada ${PAUSA_MIN} min após cada uma.`);
-    agendar(0.5);
+    console.log(`Modo automático ligado: nova caçada ${PAUSA_S}s após cada uma.`);
+    agendar(15);
   }
 });
