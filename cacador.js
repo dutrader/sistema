@@ -1,5 +1,5 @@
 // Agente Caçador de Dores: coleta comentários reais no YouTube e analisa com o Gemini.
-const MODELO = process.env.MODELO || "gemini-3.8-flash";
+const MODELO = process.env.MODELO || "gemini-3.5-flash-lite";
 // Quanto mais comentários, mais certeza. Comentários custam pouco da cota do YouTube (1 unidade por 100);
 // o que pesa é a busca de vídeos (100 unidades), e ela traz até 50 vídeos de uma vez.
 const VIDEOS = Math.min(50, Math.max(5, Number(process.env.VIDEOS) || 20));
