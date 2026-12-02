@@ -51,8 +51,8 @@ async function ciclo() {
     console.log(`${relatorio.dores.length} dor(es) com evidência. Salvo em relatorios/${nome}`);
     for (const d of relatorio.dores) console.log(`  ${d.pontuacao}/10 - ${d.dor}`);
   } catch (e) {
-    // Mantém o nicho na fila; desiste dele após 3 falhas próprias (não de cota).
-    const cota = [403, 429].includes(e.status);
+    // Mantém o nicho na fila; desiste dele após 3 falhas próprias (não de cota nem de sobrecarga do serviço).
+    const cota = [403, 429, 500, 502, 503, 504].includes(e.status);
     if (!cota) estado.falhas++;
     if (cota || estado.falhas < 3) {
       salvar(ESTADO, estado);
