@@ -7,11 +7,13 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { spawn } = require("child_process");
+const { gerarKit } = require("./cacador");
 
 const PORTA = Number(process.env.PORT) || 3000;
 const BASE = process.env.DADOS_DIR || __dirname;
 const PASTA = path.join(BASE, "relatorios");
 const ESTADO = path.join(BASE, "estado.json");
+const VALIDACOES = path.join(BASE, "validacoes.json");
 const PAUSA_S = Math.max(2, Number(process.env.PAUSA_SEGUNDOS) || 10);   // entre uma caçada e outra
 const ESPERA_COTA_S = Math.max(300, (Number(process.env.ESPERA_COTA_MINUTOS) || 30) * 60); // quando a cota diária acaba
 const ESPERA_ERRO_S = 180;                                               // outros erros
@@ -67,6 +69,36 @@ function salvarEstado(dados) {
   fs.renameSync(`${ESTADO}.tmp`, ESTADO);
 }
 
+// ---------- funil de validação ----------
+// Dor encontrada -> kit de teste -> números reais (visitas, cadastros, pré-vendas) -> veredito por regra fixa.
+const STATUS = ["nova", "kit", "testando", "validada", "descartada"];
+const chaveDor = (nicho, dor) => crypto.createHash("sha1").update(`${nicho}\u0000${dor}`).digest("hex").slice(0, 12);
+
+function lerValidacoes() {
+  try { return JSON.parse(fs.readFileSync(VALIDACOES, "utf8")); } catch { return {}; }
+}
+function salvarValidacoes(dados) {
+  fs.mkdirSync(BASE, { recursive: true });
+  fs.writeFileSync(`${VALIDACOES}.tmp`, JSON.stringify(dados, null, 2));
+  fs.renameSync(`${VALIDACOES}.tmp`, VALIDACOES);
+}
+// O veredito é uma sugestão por regra simples, calculada só com números que a pessoa digitou. Não é decidido por IA.
+function veredito(v) {
+  const visitas = v.visitas || 0, cad = v.cadastros || 0, pre = v.preVendas || 0;
+  if (visitas < 100) return { texto: `Faltam dados: ${Math.max(0, 100 - visitas)} visita(s) para ter amostra mínima.`, tom: "mut" };
+  const taxa = (cad / visitas) * 100;
+  if (pre >= 3 && taxa >= 5) return { texto: `Sinal forte: ${taxa.toFixed(1)}% de cadastro e ${pre} pré-venda(s) paga(s).`, tom: "ok" };
+  if (taxa < 2 && pre === 0) return { texto: `Sinal fraco: só ${taxa.toFixed(1)}% de cadastro e nenhuma pré-venda.`, tom: "warn" };
+  return { texto: `Sinal misto: ${taxa.toFixed(1)}% de cadastro e ${pre} pré-venda(s). Continue testando.`, tom: "mut" };
+}
+function numero(v) { return Math.min(1e7, Math.max(0, Math.floor(Number(v) || 0))); }
+function validacoesComVeredito() {
+  const todas = lerValidacoes();
+  for (const k of Object.keys(todas)) todas[k].veredito = veredito(todas[k]);
+  return todas;
+}
+function comChave(nicho, d) { return { ...d, chave: chaveDor(nicho, d.dor) }; }
+
 function limparLista(l, max) {
   const itens = (Array.isArray(l) ? l : []).map((n) => String(n).trim().slice(0, 100)).filter(Boolean);
   return [...new Set(itens)].slice(0, max);
@@ -88,7 +120,8 @@ function lerRelatorio(arquivo) {
 function listarRelatorios() {
   return listarArquivos().slice(0, 100)
     .map((arquivo) => ({ arquivo, dados: lerRelatorio(arquivo) }))
-    .filter((r) => r.dados);
+    .filter((r) => r.dados)
+    .map((r) => ({ ...r, dados: { ...r.dados, dores: (Array.isArray(r.dados.dores) ? r.dados.dores : []).map((d) => comChave(r.dados.nicho, d)) } }));
 }
 
 // Todas as dores de todos os relatórios, da maior nota para a menor.
@@ -103,7 +136,7 @@ function ranking() {
     if (!d) continue;
     relatorios++;
     comentarios += Number(d.comentariosLidos) || 0;
-    for (const x of Array.isArray(d.dores) ? d.dores : []) dores.push({ nicho: d.nicho, arquivo, comentariosLidos: d.comentariosLidos, ...x });
+    for (const x of Array.isArray(d.dores) ? d.dores : []) dores.push(comChave(d.nicho, { nicho: d.nicho, arquivo, comentariosLidos: d.comentariosLidos, ...x }));
   }
   dores.sort((a, b) => Number(b.pontuacao) - Number(a.pontuacao));
   cacheRanking = { t: Date.now(), v: { relatorios, comentarios, totalDores: dores.length, top: dores.slice(0, 300) } };
@@ -166,9 +199,11 @@ function laco() {
   if (rodando) return agendar(5);
   rodarCiclo("automático", (codigo) => {
     if (codigo === 0) return agendar(PAUSA_S);
-    // Cota diária esgotada (YouTube ou Gemini): espera mais antes de tentar de novo.
-    const cota = /quota|exceeded|rate limit|RESOURCE_EXHAUSTED/i.test(log.join(" "));
-    agendar(cota ? ESPERA_COTA_S : ESPERA_ERRO_S);
+    // O orquestrador sinaliza o motivo pelo código de saída: 75 = cota esgotada (YouTube ou Gemini),
+    // 2 = vários setores seguidos sem nicho novo. Nos dois casos espera bem mais antes de tentar de novo.
+    // O texto do log fica só como reserva, para falhas que não passaram pelo orquestrador.
+    const espera = codigo === 75 || codigo === 2 || /quota|RESOURCE_EXHAUSTED/i.test(log.join(" "));
+    agendar(espera ? ESPERA_COTA_S : ESPERA_ERRO_S);
   });
 }
 
@@ -247,6 +282,8 @@ const servidor = http.createServer(async (req, res) => {
         return json(res, 400, { erro: "JSON inválido." });
       }
       if (!corpo || !Array.isArray(corpo.fila)) return json(res, 400, { erro: 'Faltou a lista "fila".' });
+      // Uma caçada pode ter começado enquanto o corpo da requisição chegava: confere de novo antes de gravar.
+      if (rodando) return json(res, 409, { erro: "Há uma caçada em andamento. Tente salvar em instantes." });
       // Junta a fila enviada com o estado atual do servidor, que pode ter avançado enquanto você editava:
       // nichos já analisados só voltam à fila se você pediu para reanalisar.
       const atual = lerEstado();
@@ -257,9 +294,51 @@ const servidor = http.createServer(async (req, res) => {
         fila: limparLista(corpo.fila, 5000).filter((n) => reanalisar.has(n) || !jaVistos.has(n)),
         vistos: (atual.vistos || []).filter((n) => !reanalisar.has(n)),
         falhas: 0,
+        vazios: 0,
       };
       salvarEstado(novo);
       return json(res, 200, novo);
+    }
+    if (req.method === "GET" && rota === "/api/validacoes") return json(res, 200, validacoesComVeredito());
+    if (req.method === "PUT" && rota === "/api/validacoes") {
+      let corpo;
+      try { corpo = JSON.parse(await lerCorpo(req)); } catch (e) {
+        if (e.status) throw e;
+        return json(res, 400, { erro: "JSON inválido." });
+      }
+      const nicho = String(corpo?.nicho || "").slice(0, 100), dor = String(corpo?.dor || "").slice(0, 300);
+      if (!nicho || !dor) return json(res, 400, { erro: "Faltou nicho ou dor." });
+      const todas = lerValidacoes();
+      const k = chaveDor(String(corpo.nicho), String(corpo.dor));
+      const atual = todas[k] || {};
+      todas[k] = {
+        ...atual, nicho, dor,
+        status: STATUS.includes(corpo.status) ? corpo.status : (atual.status || "nova"),
+        visitas: numero(corpo.visitas), cadastros: numero(corpo.cadastros), preVendas: numero(corpo.preVendas),
+        notas: String(corpo.notas || "").slice(0, 2000),
+        atualizado: new Date().toISOString(),
+      };
+      salvarValidacoes(todas);
+      return json(res, 200, { chave: k, ...todas[k], veredito: veredito(todas[k]) });
+    }
+    if (req.method === "POST" && rota === "/api/kit") {
+      let corpo;
+      try { corpo = JSON.parse(await lerCorpo(req)); } catch (e) {
+        if (e.status) throw e;
+        return json(res, 400, { erro: "JSON inválido." });
+      }
+      const nicho = String(corpo?.nicho || ""), dor = String(corpo?.dor || "");
+      if (!nicho || !dor) return json(res, 400, { erro: "Faltou nicho ou dor." });
+      let kit;
+      try { kit = await gerarKit({ nicho, dor, oferta: corpo.oferta || "", testeEm7Dias: corpo.testeEm7Dias || "" }); }
+      catch (e) { return json(res, 502, { erro: `Não foi possível gerar o kit: ${e.message}` }); }
+      // Relê o arquivo só agora: a geração demora e outra edição pode ter gravado nesse meio-tempo.
+      const todas = lerValidacoes();
+      const k = chaveDor(nicho, dor);
+      const atual = todas[k] || { nicho: nicho.slice(0, 100), dor: dor.slice(0, 300), visitas: 0, cadastros: 0, preVendas: 0, notas: "" };
+      todas[k] = { ...atual, kit, status: !atual.status || atual.status === "nova" ? "kit" : atual.status, atualizado: new Date().toISOString() };
+      salvarValidacoes(todas);
+      return json(res, 200, { chave: k, ...todas[k], veredito: veredito(todas[k]) });
     }
     if (req.method === "POST" && rota === "/api/cacar") {
       if (!rodarCiclo("manual")) return json(res, 409, { erro: "Já existe uma caçada em andamento." });
