@@ -21,7 +21,7 @@
   header p { margin: 0; color: var(--mut); }
   main { max-width: 900px; margin: 0 auto; padding: 8px 16px 48px; }
   nav { display: flex; gap: 8px; margin: 12px 0 16px; }
-  nav button { flex: 1; }
+  nav button { flex: 1; padding: 9px 6px; }
   button { font: inherit; border: 1px solid var(--bd); background: var(--card); color: var(--txt);
          padding: 9px 14px; border-radius: 8px; cursor: pointer; }
   button.on, button.primary { background: var(--ac); color: var(--ac-t); border-color: var(--ac); font-weight: 600; }
@@ -37,6 +37,7 @@
   .warn { color: var(--warn); }
   .err { color: var(--err); }
   .dor { border-top: 1px solid var(--bd); padding-top: 12px; margin-top: 12px; }
+  .dor:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
   .dor h3 { margin: 0; font-size: 16px; }
   blockquote { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--bd); color: var(--mut); font-size: 13px; }
   ul.fila { list-style: none; padding: 0; margin: 0; }
@@ -53,15 +54,17 @@
 <body>
 <header>
   <h1>Painel Caçador de Dores</h1>
-  <p>Relatórios e fila de nichos vêm direto do servidor.</p>
+  <p>O agente explora nichos sozinho; aqui você vê as melhores dores encontradas.</p>
 </header>
 <main>
   <div class="box">
     <div class="row">
       <button id="cacar" class="primary">Caçar agora</button>
+      <button id="auto">Automático</button>
       <button id="atualizar">Atualizar</button>
-      <span class="mut grow" id="status">Carregando…</span>
     </div>
+    <p class="mut" id="status" style="margin:10px 0 0">Carregando…</p>
+    <p class="mut" id="contagem" style="margin:2px 0 0"></p>
     <details id="log-box" hidden>
       <summary>Ver registro da última caçada</summary>
       <pre id="log"></pre>
@@ -70,26 +73,33 @@
   </div>
 
   <nav>
-    <button id="t-rel" class="on">Relatórios</button>
-    <button id="t-fila">Fila de nichos</button>
+    <button id="t-rank" class="on">Ranking</button>
+    <button id="t-rel">Relatórios</button>
+    <button id="t-fila">Fila</button>
   </nav>
 
-  <!-- RELATÓRIOS -->
-  <section id="s-rel">
-    <div id="rel-tools" class="box" hidden>
-      <div class="row">
-        <label class="grow">Nota mínima: <b id="min-v">0</b>
-          <input type="range" id="min" min="0" max="10" step="0.5" value="0" style="width:100%">
-        </label>
-        <label class="grow">Buscar
-          <input type="text" id="busca" placeholder="nicho, dor ou oferta">
-        </label>
-        <button id="csv">Baixar CSV</button>
-      </div>
-      <p class="mut" id="resumo" style="margin:10px 0 0"></p>
+  <div id="filtros" class="box">
+    <div class="row">
+      <label class="grow">Nota mínima: <b id="min-v">0</b>
+        <input type="range" id="min" min="0" max="10" step="0.5" value="0" style="width:100%">
+      </label>
+      <label class="grow">Buscar
+        <input type="text" id="busca" placeholder="nicho, dor ou oferta">
+      </label>
+      <button id="csv">Baixar CSV</button>
     </div>
-    <div id="lista"></div>
-    <p class="mut" id="rel-vazio" hidden>Ainda não há relatórios. Clique em "Caçar agora" para gerar o primeiro.</p>
+    <p class="mut" id="resumo" style="margin:10px 0 0"></p>
+  </div>
+
+  <!-- RANKING -->
+  <section id="s-rank">
+    <div id="lista-rank"></div>
+    <p class="mut" id="rank-vazio" hidden>Ainda não há dores. Clique em "Caçar agora" ou ligue o modo automático.</p>
+  </section>
+
+  <!-- RELATÓRIOS -->
+  <section id="s-rel" hidden>
+    <div id="lista-rel"></div>
   </section>
 
   <!-- FILA -->
@@ -99,9 +109,9 @@
         <input class="grow" type="text" id="novo" placeholder="Novo nicho (ex.: oficina mecânica)">
         <button id="add" class="primary">Adicionar</button>
       </div>
-      <p class="mut" style="margin:10px 0 4px">Na fila (o primeiro é analisado no próximo ciclo):</p>
+      <p class="mut" style="margin:10px 0 4px">Na fila (o primeiro é analisado a seguir). Quando a fila acaba, o agente pede novos nichos ao Gemini, setor por setor.</p>
       <ul class="fila" id="ul-fila"></ul>
-      <p class="mut" id="fila-vazia" hidden>Fila vazia: o servidor pedirá sugestões ao Gemini.</p>
+      <p class="mut" id="fila-vazia" hidden>Fila vazia: o agente vai gerar novos nichos sozinho.</p>
       <div class="row" style="margin-top:12px">
         <button id="salvar" class="primary" disabled>Salvar fila</button>
         <span class="mut" id="fila-msg"></span>
@@ -110,6 +120,7 @@
     <div class="box">
       <details>
         <summary>Já analisados (<span id="n-vistos">0</span>)</summary>
+        <p class="mut" id="vistos-nota" style="margin:8px 0 0"></p>
         <ul class="fila" id="ul-vistos"></ul>
       </details>
     </div>
@@ -119,11 +130,15 @@
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
+let ranking = { relatorios: 0, comentarios: 0, totalDores: 0, top: [] };
 let relatorios = [];   // {arquivo, dados}
 let estado = null;
+let reanalisar = new Set();
 let sujo = false;      // fila com alterações ainda não salvas
 let rodando = false;
+let automatico = false;
 let temporizador = null;
+let abaAtual = "rank";
 
 // ---------- utilitários ----------
 function el(tag, props = {}, ...filhos) {
@@ -159,18 +174,25 @@ function baixar(nome, texto, tipo) {
 function dataDoArquivo(nome) {
   const m = nome.match(/^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})/);
   if (!m) return nome;
-  // o nome do arquivo está em UTC; mostramos no horário do navegador
-  const d = new Date(`${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`);
+  const d = new Date(`${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`); // o nome do arquivo está em UTC
   return isNaN(d) ? nome : d.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 }
+const hora = (iso) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+const dataHora = (iso) => new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 
 // ---------- abas ----------
 function aba(qual) {
+  abaAtual = qual;
+  $("s-rank").hidden = qual !== "rank";
   $("s-rel").hidden = qual !== "rel";
   $("s-fila").hidden = qual !== "fila";
+  $("filtros").hidden = qual === "fila";
+  $("t-rank").classList.toggle("on", qual === "rank");
   $("t-rel").classList.toggle("on", qual === "rel");
   $("t-fila").classList.toggle("on", qual === "fila");
+  desenhar();
 }
+$("t-rank").onclick = () => aba("rank");
 $("t-rel").onclick = () => aba("rel");
 $("t-fila").onclick = () => aba("fila");
 
@@ -183,31 +205,39 @@ async function carregarTudo() {
   }
   try {
     mostrarErro("");
-    relatorios = await api("/api/relatorios");
+    [ranking, relatorios] = await Promise.all([api("/api/ranking"), api("/api/relatorios")]);
     if (!sujo) estado = await api("/api/estado");
     desenhar();
     desenharFila();
-    await atualizarStatus();
+    await atualizarStatus(false);
   } catch (e) { mostrarErro(e.message); }
 }
 
-async function atualizarStatus() {
+function agendarStatus() {
+  clearTimeout(temporizador);
+  temporizador = setTimeout(() => atualizarStatus(true).catch(() => agendarStatus()), rodando ? 3000 : 20000);
+}
+
+async function atualizarStatus(recarregarSeMudou) {
   const s = await api("/api/status");
   const antes = rodando;
   rodando = s.rodando;
+  automatico = s.automatico;
   $("cacar").disabled = rodando;
+  $("auto").textContent = automatico ? "Parar automático" : "Ligar automático";
+  $("auto").classList.toggle("on", automatico);
   $("log-box").hidden = !s.log.length;
   $("log").textContent = s.log.join("\n");
-  const quando = (iso) => new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
   let txt;
   if (rodando) txt = "Caçada em andamento…";
-  else if (s.ultimo && s.ultimo.fim) txt = `Última caçada: ${quando(s.ultimo.fim)} (${s.ultimo.codigo === 0 ? "concluída" : "com falha"}).`;
+  else if (s.ultimo && s.ultimo.fim) txt = `Última caçada: ${dataHora(s.ultimo.fim)} (${s.ultimo.codigo === 0 ? "concluída" : "com falha"}).`;
   else txt = "Nenhuma caçada nesta sessão do servidor.";
-  if (s.automatico) txt += ` Automático: a cada ${s.intervaloHoras} h.`;
+  if (automatico) txt += s.proximo && !rodando ? ` Próxima automática às ${hora(s.proximo)}.` : " Automático ligado.";
+  else txt += " Automático desligado.";
   $("status").textContent = txt;
-  if (rodando && !temporizador) temporizador = setInterval(() => atualizarStatus().catch(() => {}), 3000);
-  if (!rodando && temporizador) { clearInterval(temporizador); temporizador = null; }
-  if (antes && !rodando) await carregarTudo(); // terminou: recarrega relatórios e fila
+  $("contagem").textContent = `${s.vistos} nichos analisados · ${s.fila} na fila · setor ${s.setor + 1}`;
+  agendarStatus();
+  if (recarregarSeMudou && antes && !rodando) await carregarTudo();
 }
 
 $("atualizar").onclick = carregarTudo;
@@ -216,81 +246,107 @@ $("cacar").onclick = async () => {
   $("cacar").disabled = true;
   try {
     await api("/api/cacar", { method: "POST" });
-    await atualizarStatus();
-  } catch (e) { mostrarErro(e.message); await atualizarStatus().catch(() => {}); }
+    await atualizarStatus(true);
+  } catch (e) { mostrarErro(e.message); await atualizarStatus(true).catch(() => {}); }
+};
+$("auto").onclick = async () => {
+  mostrarErro("");
+  try {
+    await api("/api/automatico", { method: "POST", body: JSON.stringify({ ligado: !automatico }) });
+    await atualizarStatus(true);
+  } catch (e) { mostrarErro(e.message); }
 };
 
-// ---------- relatórios ----------
+// ---------- ranking e relatórios ----------
 $("min").oninput = () => { $("min-v").textContent = $("min").value; desenhar(); };
 $("busca").oninput = desenhar;
 
-function filtrados() {
-  const min = Number($("min").value);
+function passaFiltro(nicho, d) {
+  if (Number(d.pontuacao) < Number($("min").value)) return false;
   const q = $("busca").value.trim().toLowerCase();
-  return relatorios.map((r) => {
-    const dores = (r.dados.dores || []).filter((d) => {
-      if (Number(d.pontuacao) < min) return false;
-      if (!q) return true;
-      return [r.dados.nicho, d.dor, d.oferta].join(" ").toLowerCase().includes(q);
-    });
-    return { ...r, dores };
-  }).filter((r) => r.dores.length || (!q && min === 0));
+  return !q || [nicho, d.dor, d.oferta].join(" ").toLowerCase().includes(q);
+}
+
+function blocoDor(x, nicho) {
+  const bloco = el("div", { class: "dor" });
+  bloco.append(
+    el("div", { class: "row" },
+      el("h3", { class: "grow", textContent: String(x.dor) }),
+      el("span", { class: "score", textContent: `${x.pontuacao}/10` })
+    )
+  );
+  const info = [`${x.pessoas} pessoas diferentes citaram`];
+  bloco.append(el("div", { class: "mut" }, nicho ? el("span", { class: "tag", textContent: String(nicho), style: "margin-right:6px" }) : "", info.join("")));
+  bloco.append(
+    el("p", { style: "margin:8px 0 2px" }, el("b", { textContent: "Oferta: " }), String(x.oferta || "—")),
+    el("p", { style: "margin:2px 0" }, el("b", { textContent: "Teste em 7 dias: " }), String(x.testeEm7Dias || "—"))
+  );
+  if ((x.evidencias || []).length) {
+    const det = el("details", {}, el("summary", { textContent: `Ver ${x.evidencias.length} comentário(s)` }));
+    for (const ev of x.evidencias) {
+      const q = el("blockquote", { textContent: String(ev.trecho) });
+      const href = linkSeguro(ev.url);
+      if (href) q.append(" ", el("a", { href, target: "_blank", rel: "noopener noreferrer", textContent: "abrir" }));
+      det.append(q);
+    }
+    bloco.append(det);
+  }
+  return bloco;
+}
+
+function doresFiltradas() {
+  if (abaAtual === "rank") return ranking.top.filter((x) => passaFiltro(x.nicho, x)).map((x) => ({ nicho: x.nicho, ...x }));
+  const saida = [];
+  for (const r of relatorios) for (const d of r.dados.dores || []) if (passaFiltro(r.dados.nicho, d)) saida.push({ nicho: r.dados.nicho, arquivo: r.arquivo, ...d });
+  return saida;
 }
 
 function desenhar() {
-  const lista = $("lista");
+  if (abaAtual === "fila") return;
+  if (abaAtual === "rank") {
+    const lista = $("lista-rank");
+    lista.replaceChildren();
+    const vis = doresFiltradas();
+    $("rank-vazio").hidden = ranking.totalDores > 0;
+    $("resumo").textContent = `${ranking.relatorios} nichos com relatório, ${ranking.totalDores} dor(es) no total. Mostrando ${vis.length} (as 300 melhores).`;
+    for (const x of vis) {
+      const caixa = el("div", { class: "box" });
+      caixa.append(blocoDor(x, x.nicho));
+      lista.append(caixa);
+    }
+    return;
+  }
+  const lista = $("lista-rel");
   lista.replaceChildren();
-  $("rel-tools").hidden = !relatorios.length;
-  $("rel-vazio").hidden = relatorios.length > 0;
-  const vis = filtrados();
-  const totalDores = vis.reduce((s, r) => s + r.dores.length, 0);
-  $("resumo").textContent = `${vis.length} relatório(s), ${totalDores} dor(es) exibida(s).`;
-
-  for (const r of vis) {
+  let totalDores = 0;
+  let nRel = 0;
+  for (const r of relatorios) {
     const d = r.dados;
+    const dores = (d.dores || []).filter((x) => passaFiltro(d.nicho, x));
+    const q = $("busca").value.trim();
+    if (!dores.length && (q || Number($("min").value) > 0)) continue;
+    nRel++; totalDores += dores.length;
     const caixa = el("div", { class: "box" });
     caixa.append(
       el("div", { class: "row" },
         el("h2", { textContent: String(d.nicho), style: "margin:0;font-size:18px;flex:1" }),
         el("span", { class: "tag", textContent: dataDoArquivo(r.arquivo) })
       ),
-      el("p", { class: "mut", style: "margin:4px 0 0", textContent: `${d.comentariosLidos ?? 0} comentários lidos` })
+      el("p", { class: "mut", style: "margin:4px 0 8px", textContent: `${d.comentariosLidos ?? 0} comentários lidos` })
     );
     if (d.aviso) caixa.append(el("p", { class: "warn", textContent: String(d.aviso) }));
-    if (!r.dores.length && !d.aviso) caixa.append(el("p", { class: "mut", textContent: "Nenhuma dor com evidência suficiente." }));
-
-    for (const x of r.dores) {
-      const bloco = el("div", { class: "dor" });
-      bloco.append(
-        el("div", { class: "row" },
-          el("h3", { class: "grow", textContent: String(x.dor) }),
-          el("span", { class: "score", textContent: `${x.pontuacao}/10` })
-        ),
-        el("div", { class: "mut", textContent: `${x.pessoas} pessoas diferentes citaram` }),
-        el("p", { style: "margin:8px 0 2px" }, el("b", { textContent: "Oferta: " }), String(x.oferta || "—")),
-        el("p", { style: "margin:2px 0" }, el("b", { textContent: "Teste em 7 dias: " }), String(x.testeEm7Dias || "—"))
-      );
-      if ((x.evidencias || []).length) {
-        const det = el("details", {}, el("summary", { textContent: `Ver ${x.evidencias.length} comentário(s)` }));
-        for (const ev of x.evidencias) {
-          const q = el("blockquote", { textContent: String(ev.trecho) });
-          const href = linkSeguro(ev.url);
-          if (href) q.append(" ", el("a", { href, target: "_blank", rel: "noopener noreferrer", textContent: "abrir" }));
-          det.append(q);
-        }
-        bloco.append(det);
-      }
-      caixa.append(bloco);
-    }
+    if (!dores.length && !d.aviso) caixa.append(el("p", { class: "mut", textContent: "Nenhuma dor com evidência suficiente." }));
+    for (const x of dores) caixa.append(blocoDor(x, ""));
     lista.append(caixa);
   }
+  $("resumo").textContent = `${nRel} relatório(s) recentes, ${totalDores} dor(es) exibida(s).`;
 }
 
 $("csv").onclick = () => {
   const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const linhas = [["nicho", "dor", "pontuacao", "pessoas", "oferta", "teste_7_dias", "arquivo"].join(",")];
-  for (const r of filtrados()) for (const d of r.dores)
-    linhas.push([r.dados.nicho, d.dor, d.pontuacao, d.pessoas, d.oferta, d.testeEm7Dias, r.arquivo].map(esc).join(","));
+  for (const d of doresFiltradas())
+    linhas.push([d.nicho, d.dor, d.pontuacao, d.pessoas, d.oferta, d.testeEm7Dias, d.arquivo].map(esc).join(","));
   baixar("dores.csv", "﻿" + linhas.join("\n"), "text/csv;charset=utf-8");
 };
 
@@ -307,7 +363,8 @@ function desenharFila() {
   const ul = $("ul-fila");
   ul.replaceChildren();
   $("fila-vazia").hidden = estado.fila.length > 0;
-  estado.fila.forEach((n, i) => {
+  const mostrar = estado.fila.slice(0, 300);
+  mostrar.forEach((n, i) => {
     const mover = (delta) => {
       const j = i + delta;
       if (j < 0 || j >= estado.fila.length) return;
@@ -321,14 +378,18 @@ function desenharFila() {
       el("button", { textContent: "Remover", onclick: () => { estado.fila.splice(i, 1); marcarSujo(); } })
     ));
   });
+  if (estado.fila.length > mostrar.length) ul.append(el("li", { class: "mut", textContent: `… e mais ${estado.fila.length - mostrar.length} na fila.` }));
   $("n-vistos").textContent = estado.vistos.length;
+  const recentes = estado.vistos.slice(-200).reverse();
+  $("vistos-nota").textContent = estado.vistos.length > recentes.length ? `Mostrando os ${recentes.length} mais recentes.` : "";
   const uv = $("ul-vistos");
   uv.replaceChildren();
-  estado.vistos.forEach((n) => uv.append(el("li", {},
+  recentes.forEach((n) => uv.append(el("li", {},
     el("span", { class: "n", textContent: String(n) }),
     el("button", { textContent: "Reanalisar", onclick: () => {
       if (!estado.fila.includes(n)) estado.fila.push(n);
       estado.vistos = estado.vistos.filter((v) => v !== n);
+      reanalisar.add(n);
       marcarSujo();
     } })
   )));
@@ -338,7 +399,7 @@ function adicionar() {
   const n = $("novo").value.trim();
   if (!n || !estado) return;
   if (!estado.fila.includes(n)) estado.fila.push(n);
-  estado.vistos = estado.vistos.filter((v) => v !== n);
+  if (estado.vistos.includes(n)) { estado.vistos = estado.vistos.filter((v) => v !== n); reanalisar.add(n); }
   $("novo").value = "";
   marcarSujo();
 }
@@ -348,8 +409,9 @@ $("novo").onkeydown = (e) => { if (e.key === "Enter") adicionar(); };
 $("salvar").onclick = async () => {
   $("salvar").disabled = true;
   try {
-    estado = await api("/api/estado", { method: "PUT", body: JSON.stringify(estado) });
+    estado = await api("/api/estado", { method: "PUT", body: JSON.stringify({ fila: estado.fila, reanalisar: [...reanalisar] }) });
     sujo = false;
+    reanalisar = new Set();
     $("fila-msg").textContent = "Fila salva.";
     desenharFila();
   } catch (e) {
@@ -359,6 +421,7 @@ $("salvar").onclick = async () => {
   }
 };
 
+aba("rank");
 carregarTudo();
 </script>
 </body>
