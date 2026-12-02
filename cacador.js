@@ -138,12 +138,55 @@ ${JSON.stringify(lista)}`);
   return { nicho, comentariosLidos: comentarios.length, dores };
 }
 
-async function sugerirNichos(jaVistos) {
-  const r = await gemini(`Sugira 5 nichos de pequenos negócios ou profissionais no Brasil
-que tenham problemas que uma pessoa sozinha possa resolver com serviço digital.
-Não repita: ${JSON.stringify(jaVistos.slice(-100))}
+// Setores amplos para percorrer em rodízio. Cada setor gera vários nichos específicos;
+// quando a lista termina, começa uma nova rodada pedindo nichos mais específicos ainda.
+const SETORES = [
+  "beleza e estética", "cabeleireiros e barbearias", "saúde e bem-estar", "odontologia", "medicina e especialidades",
+  "psicologia e terapias", "fitness e academias", "esportes amadores", "alimentação e gastronomia", "padarias e confeitarias",
+  "bares e restaurantes", "delivery e dark kitchens", "cafeterias", "adegas, vinhos e cervejas artesanais", "supermercados e mercearias",
+  "açougues e hortifrúti", "moda e vestuário", "calçados e acessórios", "joias e bijuterias", "costura e confecção",
+  "casa e decoração", "móveis e marcenaria", "construção e reformas", "arquitetura e design de interiores", "elétrica e hidráulica",
+  "jardinagem e paisagismo", "limpeza e conservação", "lavanderias", "mecânica automotiva", "motos e bicicletas",
+  "motoristas de aplicativo e táxi", "caminhoneiros e fretes", "logística e entregas", "turismo e hospedagem", "eventos e festas",
+  "casamentos", "fotografia e vídeo", "música e instrumentos", "artes e artesanato", "papelaria e gráficas",
+  "educação e reforço escolar", "cursos e treinamentos", "idiomas", "concursos e vestibular", "criadores de conteúdo e infoprodutos",
+  "marketing digital e redes sociais", "vendas e e-commerce", "marketplaces e revenda", "contabilidade e MEI", "finanças pessoais",
+  "investimentos", "advocacia e direito", "corretores e imóveis", "seguros", "programação e tecnologia",
+  "assistência técnica e informática", "lojas de celular", "games e e-sports", "agronegócio e pequenas propriedades", "pecuária e veterinária",
+  "pets e petshops", "farmácias e manipulação", "óticas", "clínicas de estética", "maternidade e bebês",
+  "crianças e escolas infantis", "adolescentes e jovens", "terceira idade e cuidadores", "religião e comunidades", "ONGs e voluntariado",
+  "condomínios e síndicos", "segurança e vigilância", "pequenas indústrias", "energia solar", "reciclagem e meio ambiente",
+  "freelancers e trabalho remoto", "empreendedorismo e startups", "recursos humanos e recrutamento", "consultorias", "franquias",
+  "cartórios e despachantes", "chaveiros e vidraçarias", "pesca e náutica", "camping e viagens de aventura", "artes marciais e lutas",
+  "dança", "yoga e meditação", "emagrecimento e dietas", "saúde mental e sono", "hobbies e colecionismo",
+  "culinária caseira", "coaching e desenvolvimento pessoal", "tradução e escrita", "design gráfico e UX", "edição de vídeo",
+  "podcasts e rádio", "livrarias e escritores", "serviços funerários", "aluguel de temporada", "cuidados com a casa e manutenção",
+];
+
+function normalizar(t) {
+  return String(t).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+async function sugerirNichos(jaVistos, indice = 0) {
+  const setor = SETORES[indice % SETORES.length];
+  const rodada = Math.floor(indice / SETORES.length) + 1;
+  const r = await gemini(`Você é um pesquisador de mercado no Brasil.
+Setor: "${setor}". Rodada ${rodada}.${rodada > 1 ? " Traga nichos MAIS ESPECÍFICOS e menos óbvios que os das rodadas anteriores." : ""}
+Liste 15 nichos específicos dentro desse setor: pequenos negócios, profissionais autônomos ou públicos
+que tenham dificuldades recorrentes e apareçam em vídeos do YouTube. Cada nicho com 2 a 5 palavras, em português.
+Não repita: ${JSON.stringify(jaVistos.slice(-60))}
 Responda somente em JSON: {"nichos":["..."]}`);
-  return (Array.isArray(r.nichos) ? r.nichos : []).map((n) => String(n).trim()).filter(Boolean);
+  const conhecidos = new Set(jaVistos.map(normalizar));
+  const novos = [];
+  for (const n of Array.isArray(r.nichos) ? r.nichos : []) {
+    const nome = String(n).trim().slice(0, 100);
+    const chave = normalizar(nome);
+    if (!chave || conhecidos.has(chave)) continue;
+    conhecidos.add(chave);
+    novos.push(nome);
+  }
+  return novos;
 }
 
 module.exports = { cacarDores, sugerirNichos };
