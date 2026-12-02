@@ -14,7 +14,7 @@ const BASE = process.env.DADOS_DIR || __dirname;
 const PASTA = path.join(BASE, "relatorios");
 const ESTADO = path.join(BASE, "estado.json");
 const VALIDACOES = path.join(BASE, "validacoes.json");
-const PAUSA_S = Math.max(2, Number(process.env.PAUSA_SEGUNDOS) || 10);   // entre uma caçada e outra
+const PAUSA_S = Math.max(2, Number(process.env.PAUSA_SEGUNDOS) || 3);   // entre uma caçada e outra
 const ESPERA_COTA_S = Math.max(300, (Number(process.env.ESPERA_COTA_MINUTOS) || 30) * 60); // quando a cota diária acaba
 const ESPERA_ERRO_S = 180;                                               // outros erros
 const USUARIO = process.env.USUARIO || "admin";
@@ -294,6 +294,7 @@ const servidor = http.createServer(async (req, res) => {
         fila: limparLista(corpo.fila, 5000).filter((n) => reanalisar.has(n) || !jaVistos.has(n)),
         vistos: (atual.vistos || []).filter((n) => !reanalisar.has(n)),
         falhas: 0,
+        falhasPor: {},
         vazios: 0,
       };
       salvarEstado(novo);
