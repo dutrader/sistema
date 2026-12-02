@@ -6,6 +6,18 @@ const VIDEOS = Math.min(50, Math.max(5, Number(process.env.VIDEOS) || 20));
 const MAX_COMENTARIOS = Math.min(3000, Math.max(100, Number(process.env.MAX_COMENTARIOS) || 1200));
 const MIN_COMENTARIOS = Math.max(10, Number(process.env.MIN_COMENTARIOS) || 100);
 const MIN_PESSOAS = Math.max(2, Number(process.env.MIN_PESSOAS) || 5);
+// Busca neutra: metade dos vídeos vem de uma busca SEM a palavra "dificuldades". Vídeos achados só por
+// "dificuldades" já atraem gente reclamando, o que infla a frequência; a busca neutra serve de comparação.
+// Custa mais 100 unidades de cota por nicho. BUSCA_NEUTRA=0 desliga.
+const BUSCA_NEUTRA = process.env.BUSCA_NEUTRA !== "0";
+// Pesos da pontuação final (somam 1). Só a frequência é medida; as outras três são estimativas do Gemini.
+const PESO = { frequencia: 0.4, urgencia: 0.2, disposicaoPagar: 0.2, facilidadeEntrega: 0.2 };
+
+// Erros que indicam cota esgotada (diária ou por minuto) no YouTube ou no Gemini.
+function ehCota(e) {
+  return e?.status === 429 || ["quotaExceeded", "dailyLimitExceeded", "rateLimitExceeded", "userRateLimitExceeded"].includes(e?.motivo)
+    || /quota|RESOURCE_EXHAUSTED/i.test(e?.message || "");
+}
 
 async function pedirJSON(url, opcoes = {}) {
   const r = await fetch(url, { ...opcoes, signal: opcoes.signal || AbortSignal.timeout(120000) });
@@ -49,6 +61,7 @@ async function gemini(instrucao) {
       );
       break;
     } catch (e) {
+      if (e.status === 404) e.message = `Modelo "${MODELO}" não encontrado no Gemini. Confira a variável MODELO. (${e.message})`;
       if (!TEMPORARIOS.includes(e.status) || tentativa >= ESPERAS_MS.length) throw e;
       console.log(`Gemini indisponível (${e.status}). Nova tentativa em ${ESPERAS_MS[tentativa] / 1000}s...`);
       await new Promise((r) => setTimeout(r, ESPERAS_MS[tentativa]));
@@ -88,7 +101,8 @@ async function comentariosDoVideo(videoId, alvo) {
     for (const item of resposta.items || []) {
       const c = item.snippet.topLevelComment;
       const texto = anonimizar(c.snippet.textDisplay || "");
-      if (texto.length < 40 || vistosAqui.has(texto)) continue;
+      // 20 caracteres: comentários curtos como "meu problema é a agenda lotada" também são evidência.
+      if (texto.length < 20 || vistosAqui.has(texto)) continue;
       vistosAqui.add(texto);
       lista.push({
         texto,
@@ -120,25 +134,38 @@ async function emParalelo(itens, limite, fn) {
   return saida;
 }
 
-async function coletarComentarios(nicho) {
+async function buscarVideos(q, quantos) {
   const busca = await youtube("search", {
-    part: "snippet", type: "video", maxResults: String(VIDEOS), q: `${nicho} dificuldades`,
+    part: "snippet", type: "video", maxResults: String(quantos), q,
     regionCode: "BR", relevanceLanguage: "pt",
   });
-  const videos = (busca.items || []).map((v) => v.id?.videoId).filter(Boolean);
+  return (busca.items || []).map((v) => v.id?.videoId).filter(Boolean);
+}
+
+async function coletarComentarios(nicho) {
+  const nNeutros = BUSCA_NEUTRA ? Math.floor(VIDEOS / 2) : 0;
+  const viesados = await buscarVideos(`${nicho} dificuldades`, VIDEOS - nNeutros);
+  const neutros = nNeutros ? await buscarVideos(nicho, nNeutros) : [];
+  // Cada vídeo fica com uma só origem; se a busca neutra repetir um vídeo, ele conta como enviesado.
+  const alvos = [...new Set(viesados)].map((id) => ({ id, origem: "enviesada" }));
+  const ja = new Set(alvos.map((a) => a.id));
+  for (const id of new Set(neutros)) if (!ja.has(id)) alvos.push({ id, origem: "neutra" });
   // Alvo por vídeo: espalha os comentários entre vários vídeos, para não depender de um só.
-  const alvo = Math.ceil(MAX_COMENTARIOS / Math.max(1, videos.length));
-  const porVideo = await emParalelo(videos, 5, (id) => comentariosDoVideo(id, alvo));
+  const alvo = Math.ceil(MAX_COMENTARIOS / Math.max(1, alvos.length));
+  const porVideo = await emParalelo(alvos, 5, (a) => comentariosDoVideo(a.id, alvo));
+  // Intercala as duas origens para que o corte final em MAX_COMENTARIOS não elimine só uma delas.
+  const intercalado = [];
+  for (let k = 0; porVideo.some((l) => k < l.length); k++) {
+    porVideo.forEach((lista, i) => { if (k < lista.length) intercalado.push({ ...lista[k], origem: alvos[i].origem }); });
+  }
   const comentarios = [];
   const vistos = new Set();
-  for (const lista of porVideo) {
-    for (const c of lista) {
-      if (vistos.has(c.texto)) continue;
-      vistos.add(c.texto);
-      comentarios.push({ id: `c${comentarios.length + 1}`, ...c });
-    }
+  for (const c of intercalado) {
+    if (vistos.has(c.texto)) continue;
+    vistos.add(c.texto);
+    comentarios.push({ id: `c${comentarios.length + 1}`, ...c });
   }
-  return { comentarios: comentarios.slice(0, MAX_COMENTARIOS), videos: videos.length };
+  return { comentarios: comentarios.slice(0, MAX_COMENTARIOS), videos: alvos.length };
 }
 
 async function cacarDores(nicho) {
@@ -163,19 +190,35 @@ COMENTÁRIOS:
 ${JSON.stringify(lista)}`);
 
   const porId = new Map(comentarios.map((c) => [c.id, c]));
+  const totalNeutros = new Set(comentarios.filter((c) => c.origem === "neutra").map((c) => c.autor)).size;
   const nota = (n) => Math.min(10, Math.max(0, Number(n) || 0));
   const dores = (Array.isArray(analise.dores) ? analise.dores : [])
     .map((d) => {
       // O código confere as evidências: IDs inventados pela IA são descartados.
-      const provas = [...new Set(d.ids || [])].map((id) => porId.get(id)).filter(Boolean);
+      const provas = [...new Set(Array.isArray(d.ids) ? d.ids : [])].map((id) => porId.get(id)).filter(Boolean);
       const pessoas = new Set(provas.map((p) => p.autor)).size;
-      const frequencia = Math.min(10, pessoas / 2); // 20 pessoas diferentes = nota máxima
-      const notas = [frequencia, nota(d.urgencia), nota(d.disposicaoPagar), nota(d.facilidadeEntrega)];
+      // Pessoas por origem. Quem aparece nas duas origens conta nas duas.
+      const pessoasNeutras = new Set(provas.filter((p) => p.origem === "neutra").map((p) => p.autor)).size;
+      const pessoasEnviesadas = new Set(provas.filter((p) => p.origem === "enviesada").map((p) => p.autor)).size;
+      // Quem veio da busca neutra vale 1; quem veio da busca "dificuldades" vale 0,5.
+      // Sem busca neutra, toda a frequência é enviesada e pesa a metade (o relatório avisa).
+      const pontosFreq = pessoasNeutras + 0.5 * pessoasEnviesadas;
+      const frequencia = Math.min(10, pontosFreq / 2); // 20 pontos = nota máxima
+      const estimadas = { urgencia: nota(d.urgencia), disposicaoPagar: nota(d.disposicaoPagar), facilidadeEntrega: nota(d.facilidadeEntrega) };
+      const pontuacao = frequencia * PESO.frequencia + estimadas.urgencia * PESO.urgencia
+        + estimadas.disposicaoPagar * PESO.disposicaoPagar + estimadas.facilidadeEntrega * PESO.facilidadeEntrega;
       return {
         dor: String(d.dor || ""),
         pessoas,
+        pessoasNeutras,
+        pessoasEnviesadas,
         percentual: Number(((pessoas / comentarios.length) * 100).toFixed(1)),
-        pontuacao: Number((notas.reduce((a, b) => a + b, 0) / notas.length).toFixed(1)),
+        percentualNeutro: totalNeutros ? Number(((pessoasNeutras / totalNeutros) * 100).toFixed(1)) : null,
+        // Medida pelo código a partir dos comentários reais:
+        frequencia: Number(frequencia.toFixed(1)),
+        // Estimadas pelo Gemini (palpite, não dado): comentário de YouTube quase nunca mostra disposição a pagar.
+        estimadas,
+        pontuacao: Number(pontuacao.toFixed(1)),
         oferta: String(d.oferta || ""),
         testeEm7Dias: String(d.testeEm7Dias || ""),
         evidencias: provas.slice(0, 5).map((p) => ({ trecho: p.texto.slice(0, 200), url: p.url })),
@@ -184,7 +227,39 @@ ${JSON.stringify(lista)}`);
     .filter((d) => d.dor && d.pessoas >= MIN_PESSOAS)
     .sort((a, b) => b.pontuacao - a.pontuacao);
 
-  return { nicho, comentariosLidos: comentarios.length, videosLidos: videos, dores };
+  return {
+    nicho, comentariosLidos: comentarios.length, videosLidos: videos, dores,
+    buscaNeutra: totalNeutros > 0,
+    ...(totalNeutros > 0 ? {} : { aviso: "Sem comentários da busca neutra: a frequência vem só de vídeos achados por \"dificuldades\" e pode estar inflada." }),
+  };
+}
+
+// Kit de validação: material para TESTAR a dor com pessoas reais antes de construir qualquer coisa.
+// Não inventa depoimentos, números nem promessas; o resultado do teste vem de gente real (ver painel).
+async function gerarKit({ nicho, dor, oferta, testeEm7Dias }) {
+  const r = await gemini(`Você ajuda a validar uma ideia de negócio no Brasil ANTES de construí-la.
+Nicho: "${String(nicho).slice(0, 100)}". Dor observada: "${String(dor).slice(0, 300)}".
+Oferta simples proposta: "${String(oferta).slice(0, 300)}". Ideia de teste: "${String(testeEm7Dias).slice(0, 300)}".
+Regras: NÃO invente depoimentos, números, prazos, garantias ou resultados. Use só placeholders entre colchetes quando faltar dado.
+Responda somente em JSON:
+{"pagina":{"titulo":"","subtitulo":"","beneficios":["","",""],"chamada":"texto do botão de cadastro/pré-venda","aviso":"frase honesta de que o produto ainda está em validação"},
+"perguntasEntrevista":["5 perguntas abertas sobre o problema, sem induzir a resposta"],
+"mensagemAbordagem":"mensagem curta para chamar 1 pessoa do nicho para conversar, sem vender",
+"onde":["3 lugares reais onde encontrar essas pessoas"],
+"criterioSucesso":"critério objetivo para decidir se a dor vale a pena"}`);
+  const lista = (v, n) => (Array.isArray(v) ? v : []).map((x) => String(x).slice(0, 300)).slice(0, n);
+  const p = r.pagina || {};
+  return {
+    pagina: {
+      titulo: String(p.titulo || "").slice(0, 200), subtitulo: String(p.subtitulo || "").slice(0, 300),
+      beneficios: lista(p.beneficios, 5), chamada: String(p.chamada || "").slice(0, 100), aviso: String(p.aviso || "").slice(0, 300),
+    },
+    perguntasEntrevista: lista(r.perguntasEntrevista, 7),
+    mensagemAbordagem: String(r.mensagemAbordagem || "").slice(0, 600),
+    onde: lista(r.onde, 5),
+    criterioSucesso: String(r.criterioSucesso || "").slice(0, 400),
+    geradoEm: new Date().toISOString(),
+  };
 }
 
 // Setores amplos para percorrer em rodízio. Cada setor gera vários nichos específicos;
@@ -238,4 +313,4 @@ Responda somente em JSON: {"nichos":["..."]}`);
   return novos;
 }
 
-module.exports = { cacarDores, sugerirNichos };
+module.exports = { cacarDores, sugerirNichos, gerarKit, ehCota };
