@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel Caçador de Dores</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --txt: #1b1f24; --mut: #626b76;
+    --bd: #dfe3e8; --ac: #0b6e4f; --ac-t: #ffffff; --warn: #9a5b00; --err: #b3261e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14171a; --card: #1d2125; --txt: #e8eaed; --mut: #9aa3ad;
+            --bd: #2f353b; --ac: #3ecf9a; --ac-t: #0b1f17; --warn: #e0a030; --err: #f2766e; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--txt);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 20px 16px 8px; max-width: 900px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  header p { margin: 0; color: var(--mut); }
+  main { max-width: 900px; margin: 0 auto; padding: 8px 16px 48px; }
+  nav { display: flex; gap: 8px; margin: 12px 0 16px; }
+  nav button { flex: 1; }
+  button, .btn { font: inherit; border: 1px solid var(--bd); background: var(--card); color: var(--txt);
+         padding: 9px 14px; border-radius: 8px; cursor: pointer; }
+  button.on, button.primary { background: var(--ac); color: var(--ac-t); border-color: var(--ac); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  .box { background: var(--card); border: 1px solid var(--bd); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+  .drop { border: 2px dashed var(--bd); text-align: center; padding: 22px 12px; color: var(--mut); border-radius: 12px; }
+  .drop.over { border-color: var(--ac); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .row > .grow { flex: 1; min-width: 160px; }
+  input[type=text], input[type=number] { font: inherit; width: 100%; padding: 9px 10px; border-radius: 8px;
+         border: 1px solid var(--bd); background: var(--bg); color: var(--txt); }
+  .mut { color: var(--mut); font-size: 13px; }
+  .score { font-weight: 700; font-size: 20px; color: var(--ac); white-space: nowrap; }
+  .tag { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--bd); color: var(--mut); }
+  .warn { color: var(--warn); }
+  .err { color: var(--err); }
+  .dor { border-top: 1px solid var(--bd); padding-top: 12px; margin-top: 12px; }
+  .dor h3 { margin: 0; font-size: 16px; }
+  blockquote { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--bd); color: var(--mut); font-size: 13px; }
+  ul.fila { list-style: none; padding: 0; margin: 0; }
+  ul.fila li { display: flex; gap: 6px; align-items: center; padding: 8px 0; border-top: 1px solid var(--bd); }
+  ul.fila li span.n { flex: 1; word-break: break-word; }
+  ul.fila li button { padding: 4px 10px; }
+  details summary { cursor: pointer; color: var(--ac); font-size: 13px; }
+  a { color: var(--ac); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Painel Caçador de Dores</h1>
+  <p>Veja os relatórios e organize a fila de nichos. Tudo roda neste navegador; nada é enviado para fora.</p>
+</header>
+<main>
+  <nav>
+    <button id="t-rel" class="on">Relatórios</button>
+    <button id="t-fila">Fila de nichos</button>
+  </nav>
+
+  <!-- RELATÓRIOS -->
+  <section id="s-rel">
+    <div class="drop" id="drop-rel">
+      <p style="margin:0 0 10px">Arraste aqui os arquivos .json da pasta <b>relatorios</b> ou escolha-os.</p>
+      <input type="file" id="f-rel" accept=".json,application/json" multiple>
+    </div>
+    <div id="rel-tools" class="box" hidden>
+      <div class="row">
+        <label class="grow">Nota mínima: <b id="min-v">0</b>
+          <input type="range" id="min" min="0" max="10" step="0.5" value="0" style="width:100%">
+        </label>
+        <label class="grow">Buscar
+          <input type="text" id="busca" placeholder="nicho, dor ou oferta">
+        </label>
+        <button id="csv">Baixar CSV</button>
+      </div>
+      <p class="mut" id="resumo" style="margin:10px 0 0"></p>
+    </div>
+    <div id="lista"></div>
+    <p class="err" id="rel-erro"></p>
+  </section>
+
+  <!-- FILA -->
+  <section id="s-fila" hidden>
+    <div class="box">
+      <p style="margin-top:0">Abra o <b>estado.json</b> (fica na mesma pasta dos scripts), edite a fila e baixe o arquivo novo para substituir o original.</p>
+      <input type="file" id="f-est" accept=".json,application/json">
+      <p class="warn mut" style="margin-bottom:0">Feche o orquestrador antes de substituir o arquivo, senão ele pode sobrescrever suas mudanças.</p>
+    </div>
+    <div id="fila-box" hidden>
+      <div class="box">
+        <div class="row">
+          <input class="grow" type="text" id="novo" placeholder="Novo nicho (ex.: oficina mecânica)">
+          <button id="add" class="primary">Adicionar</button>
+        </div>
+        <p class="mut" style="margin:10px 0 4px">Na fila (o primeiro é analisado no próximo ciclo):</p>
+        <ul class="fila" id="ul-fila"></ul>
+        <p class="mut" id="fila-vazia" hidden>Fila vazia: o orquestrador pedirá sugestões ao Gemini.</p>
+      </div>
+      <div class="box">
+        <details>
+          <summary>Já analisados (<span id="n-vistos">0</span>)</summary>
+          <ul class="fila" id="ul-vistos"></ul>
+        </details>
+      </div>
+      <button id="baixar" class="primary">Baixar estado.json</button>
+    </div>
+    <p class="err" id="est-erro"></p>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let relatorios = [];   // {arquivo, dados}
+let estado = null;
+
+// ---------- abas ----------
+function aba(qual) {
+  $("s-rel").hidden = qual !== "rel";
+  $("s-fila").hidden = qual !== "fila";
+  $("t-rel").classList.toggle("on", qual === "rel");
+  $("t-fila").classList.toggle("on", qual === "fila");
+}
+$("t-rel").onclick = () => aba("rel");
+$("t-fila").onclick = () => aba("fila");
+
+// ---------- utilitários ----------
+function el(tag, props = {}, ...filhos) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") e.className = v; else e[k] = v;
+  }
+  for (const f of filhos) e.append(f);
+  return e;
+}
+function lerArquivo(f) {
+  return new Promise((ok, falha) => {
+    const r = new FileReader();
+    r.onload = () => ok(r.result);
+    r.onerror = () => falha(new Error("Não consegui ler " + f.name));
+    r.readAsText(f);
+  });
+}
+function linkSeguro(url) {
+  try {
+    const u = new URL(url);
+    return ["www.youtube.com", "youtube.com", "youtu.be"].includes(u.hostname) && u.protocol === "https:" ? u.href : null;
+  } catch { return null; }
+}
+function baixar(nome, texto, tipo) {
+  const a = el("a", { href: URL.createObjectURL(new Blob([texto], { type: tipo })), download: nome });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function dataDoArquivo(nome) {
+  const m = nome.match(/^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})/);
+  return m ? `${m[1].split("-").reverse().join("/")} ${m[2]}:${m[3]}` : nome;
+}
+
+// ---------- relatórios ----------
+async function carregarRelatorios(arquivos) {
+  $("rel-erro").textContent = "";
+  const falhas = [];
+  for (const f of arquivos) {
+    try {
+      const d = JSON.parse(await lerArquivo(f));
+      if (typeof d !== "object" || d === null || !("nicho" in d)) throw new Error("formato inesperado");
+      relatorios = relatorios.filter((r) => r.arquivo !== f.name);
+      relatorios.push({ arquivo: f.name, dados: d });
+    } catch (e) { falhas.push(`${f.name} (${e.message})`); }
+  }
+  if (falhas.length) $("rel-erro").textContent = "Não foi possível abrir: " + falhas.join("; ");
+  relatorios.sort((a, b) => b.arquivo.localeCompare(a.arquivo));
+  desenhar();
+}
+$("f-rel").onchange = (e) => carregarRelatorios([...e.target.files]);
+const drop = $("drop-rel");
+["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", (e) => carregarRelatorios([...e.dataTransfer.files]));
+$("min").oninput = () => { $("min-v").textContent = $("min").value; desenhar(); };
+$("busca").oninput = desenhar;
+
+function filtrados() {
+  const min = Number($("min").value);
+  const q = $("busca").value.trim().toLowerCase();
+  return relatorios.map((r) => {
+    const dores = (r.dados.dores || []).filter((d) => {
+      if (Number(d.pontuacao) < min) return false;
+      if (!q) return true;
+      return [r.dados.nicho, d.dor, d.oferta].join(" ").toLowerCase().includes(q);
+    });
+    return { ...r, dores };
+  }).filter((r) => r.dores.length || (!q && min === 0));
+}
+
+function desenhar() {
+  const lista = $("lista");
+  lista.replaceChildren();
+  $("rel-tools").hidden = !relatorios.length;
+  const vis = filtrados();
+  const totalDores = vis.reduce((s, r) => s + r.dores.length, 0);
+  $("resumo").textContent = `${vis.length} relatório(s), ${totalDores} dor(es) exibida(s).`;
+
+  for (const r of vis) {
+    const d = r.dados;
+    const caixa = el("div", { class: "box" });
+    caixa.append(
+      el("div", { class: "row" },
+        el("h2", { textContent: String(d.nicho), style: "margin:0;font-size:18px;flex:1" }),
+        el("span", { class: "tag", textContent: dataDoArquivo(r.arquivo) })
+      ),
+      el("p", { class: "mut", style: "margin:4px 0 0", textContent: `${d.comentariosLidos ?? 0} comentários lidos` })
+    );
+    if (d.aviso) caixa.append(el("p", { class: "warn", textContent: String(d.aviso) }));
+    if (!r.dores.length && !d.aviso) caixa.append(el("p", { class: "mut", textContent: "Nenhuma dor com evidência suficiente." }));
+
+    for (const x of r.dores) {
+      const bloco = el("div", { class: "dor" });
+      bloco.append(
+        el("div", { class: "row" },
+          el("h3", { class: "grow", textContent: String(x.dor) }),
+          el("span", { class: "score", textContent: `${x.pontuacao}/10` })
+        ),
+        el("div", { class: "mut", textContent: `${x.pessoas} pessoas diferentes citaram` }),
+        el("p", { style: "margin:8px 0 2px" }, el("b", { textContent: "Oferta: " }), String(x.oferta || "—")),
+        el("p", { style: "margin:2px 0" }, el("b", { textContent: "Teste em 7 dias: " }), String(x.testeEm7Dias || "—"))
+      );
+      if ((x.evidencias || []).length) {
+        const det = el("details", {}, el("summary", { textContent: `Ver ${x.evidencias.length} comentário(s)` }));
+        for (const ev of x.evidencias) {
+          const q = el("blockquote", { textContent: String(ev.trecho) });
+          const href = linkSeguro(ev.url);
+          if (href) q.append(" ", el("a", { href, target: "_blank", rel: "noopener noreferrer", textContent: "abrir" }));
+          det.append(q);
+        }
+        bloco.append(det);
+      }
+      caixa.append(bloco);
+    }
+    lista.append(caixa);
+  }
+}
+
+$("csv").onclick = () => {
+  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const linhas = [["nicho", "dor", "pontuacao", "pessoas", "oferta", "teste_7_dias", "arquivo"].join(",")];
+  for (const r of filtrados()) for (const d of r.dores)
+    linhas.push([r.dados.nicho, d.dor, d.pontuacao, d.pessoas, d.oferta, d.testeEm7Dias, r.arquivo].map(esc).join(","));
+  baixar("dores.csv", "\ufeff" + linhas.join("\n"), "text/csv;charset=utf-8");
+};
+
+// ---------- fila ----------
+$("f-est").onchange = async (e) => {
+  $("est-erro").textContent = "";
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    const d = JSON.parse(await lerArquivo(f));
+    if (!Array.isArray(d.fila)) throw new Error("não encontrei a lista \"fila\"");
+    d.vistos = Array.isArray(d.vistos) ? d.vistos : [];
+    d.falhas = Number(d.falhas) || 0;
+    estado = d;
+    $("fila-box").hidden = false;
+    desenharFila();
+  } catch (err) {
+    $("est-erro").textContent = `Não foi possível abrir ${f.name}: ${err.message}`;
+  }
+};
+
+function desenharFila() {
+  const ul = $("ul-fila");
+  ul.replaceChildren();
+  $("fila-vazia").hidden = estado.fila.length > 0;
+  estado.fila.forEach((n, i) => {
+    const mover = (delta) => {
+      const j = i + delta;
+      if (j < 0 || j >= estado.fila.length) return;
+      [estado.fila[i], estado.fila[j]] = [estado.fila[j], estado.fila[i]];
+      desenharFila();
+    };
+    ul.append(el("li", {},
+      el("span", { class: "n", textContent: String(n) }),
+      el("button", { textContent: "↑", title: "Subir", disabled: i === 0, onclick: () => mover(-1) }),
+      el("button", { textContent: "↓", title: "Descer", disabled: i === estado.fila.length - 1, onclick: () => mover(1) }),
+      el("button", { textContent: "Remover", onclick: () => { estado.fila.splice(i, 1); desenharFila(); } })
+    ));
+  });
+  $("n-vistos").textContent = estado.vistos.length;
+  const uv = $("ul-vistos");
+  uv.replaceChildren();
+  estado.vistos.forEach((n) => uv.append(el("li", {},
+    el("span", { class: "n", textContent: String(n) }),
+    el("button", { textContent: "Reanalisar", onclick: () => {
+      if (!estado.fila.includes(n)) estado.fila.push(n);
+      estado.vistos = estado.vistos.filter((v) => v !== n);
+      desenharFila();
+    } })
+  )));
+}
+
+function adicionar() {
+  const n = $("novo").value.trim();
+  if (!n || !estado) return;
+  if (!estado.fila.includes(n)) estado.fila.push(n);
+  estado.vistos = estado.vistos.filter((v) => v !== n);
+  $("novo").value = "";
+  desenharFila();
+}
+$("add").onclick = adicionar;
+$("novo").onkeydown = (e) => { if (e.key === "Enter") adicionar(); };
+$("baixar").onclick = () => baixar("estado.json", JSON.stringify(estado, null, 2), "application/json");
+</script>
+</body>
+  </html>
+  
