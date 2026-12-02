@@ -13,8 +13,12 @@ ARQUIVOS (todos na mesma pasta do site):
    GEMINI_API_KEY      chave do Gemini (aistudio.google.com, sem cobrança)
    MODELO              modelo do Gemini (ex.: gemini-3.5-flash-lite)
    AUTOMATICO          "1" para o agente caçar nicho após nicho sozinho
-   PAUSA_MINUTOS       pausa entre caçadas no automático (padrão 5)
-   ESPERA_COTA_MINUTOS espera quando a cota diária acaba (padrão 60)
+   PAUSA_SEGUNDOS      pausa entre caçadas no automático (padrão 10)
+   ESPERA_COTA_MINUTOS espera quando a cota diária acaba (padrão 30)
+   VIDEOS              vídeos lidos por nicho (padrão 20, máximo 50)
+   MAX_COMENTARIOS     comentários analisados por nicho (padrão 1200)
+   MIN_COMENTARIOS     mínimo para analisar um nicho (padrão 100)
+   MIN_PESSOAS         pessoas diferentes para uma dor valer (padrão 5)
    USUARIO             opcional, padrão "admin"
    DADOS_DIR           opcional: pasta de um disco persistente
    A porta (PORT) a própria hospedagem define.
@@ -27,8 +31,10 @@ ARQUIVOS (todos na mesma pasta do site):
 
 4. LIMITES
    - YouTube: cota gratuita de 10.000 unidades por dia. Cada nicho gasta
-     cerca de 108, então dá para analisar uns 90 nichos por dia. Quando a
-     cota acaba, o agente espera e retoma sozinho (a cota renova de dia).
+     cerca de 140 (a busca de vídeos custa 100; os comentários custam pouco),
+     então dá para analisar uns 70 nichos por dia, cada um com até 1200
+     comentários. Quando a cota acaba, o agente espera e retoma sozinho
+     (a cota renova por volta das 5h da manhã, horário de Brasília).
    - Relatórios com mais de 30 dias são apagados (dados vêm do YouTube).
    - Hospedagem grátis costuma dormir sem acessos e apagar arquivos ao
      reiniciar. Para o agente rodar 24 horas e guardar o progresso, use um
