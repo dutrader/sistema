@@ -232,7 +232,10 @@ async function atualizarStatus(recarregarSeMudou) {
   if (rodando) txt = "Caçada em andamento…";
   else if (s.ultimo && s.ultimo.fim) txt = `Última caçada: ${dataHora(s.ultimo.fim)} (${s.ultimo.codigo === 0 ? "concluída" : "com falha"}).`;
   else txt = "Nenhuma caçada nesta sessão do servidor.";
-  if (automatico) txt += s.proximo && !rodando ? ` Próxima automática às ${hora(s.proximo)}.` : " Automático ligado.";
+  if (automatico) {
+    const falta = s.proximo ? new Date(s.proximo) - Date.now() : 0;
+    txt += rodando || !s.proximo ? " Automático ligado." : falta < 90000 ? " Próxima automática em instantes." : ` Próxima automática às ${hora(s.proximo)}.`;
+  }
   else txt += " Automático desligado.";
   $("status").textContent = txt;
   $("contagem").textContent = `${s.vistos} nichos analisados · ${s.fila} na fila · setor ${s.setor + 1}`;
@@ -276,6 +279,7 @@ function blocoDor(x, nicho) {
     )
   );
   const info = [`${x.pessoas} pessoas diferentes citaram`];
+  if (x.percentual != null && x.comentariosLidos) info.push(` (${x.percentual}% dos ${x.comentariosLidos} comentários)`);
   bloco.append(el("div", { class: "mut" }, nicho ? el("span", { class: "tag", textContent: String(nicho), style: "margin-right:6px" }) : "", info.join("")));
   bloco.append(
     el("p", { style: "margin:8px 0 2px" }, el("b", { textContent: "Oferta: " }), String(x.oferta || "—")),
@@ -336,7 +340,7 @@ function desenhar() {
     );
     if (d.aviso) caixa.append(el("p", { class: "warn", textContent: String(d.aviso) }));
     if (!dores.length && !d.aviso) caixa.append(el("p", { class: "mut", textContent: "Nenhuma dor com evidência suficiente." }));
-    for (const x of dores) caixa.append(blocoDor(x, ""));
+    for (const x of dores) caixa.append(blocoDor({ comentariosLidos: d.comentariosLidos, ...x }, ""));
     lista.append(caixa);
   }
   $("resumo").textContent = `${nRel} relatório(s) recentes, ${totalDores} dor(es) exibida(s).`;
