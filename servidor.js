@@ -237,6 +237,30 @@ function lerCorpo(req) {
   });
 }
 
+// Confere o index.html antes de servir. Um arquivo cortado ou alterado no envio faz os botões
+// pararem de funcionar sem nenhum aviso; assim o problema aparece escrito na tela e nos logs.
+function painelValidado() {
+  const arquivo = path.join(__dirname, "index.html");
+  let html;
+  try { html = fs.readFileSync(arquivo, "utf8"); } catch (e) { return paginaErro(`Não consegui ler o index.html: ${e.message}`); }
+  if (!html.trimEnd().endsWith("</html>")) {
+    return paginaErro(`O index.html está incompleto (${html.length} caracteres, não termina em </html>). Envie o arquivo inteiro de novo.`);
+  }
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  for (const [i, codigo] of scripts.entries()) {
+    try { new (require("vm").Script)(codigo); } catch (e) {
+      return paginaErro(`O index.html tem erro no script ${i + 1}: ${e.message}. O arquivo foi alterado ou cortado no envio.`);
+    }
+  }
+  if (!html.includes("__painelOk")) return paginaErro("O index.html é uma versão antiga. Envie o arquivo novo.");
+  return html;
+}
+function paginaErro(msg) {
+  console.error(`[painel] ${msg}`);
+  const seguro = msg.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Erro</title><body style="font:16px system-ui;padding:20px"><h1>Painel indisponível</h1><p>${seguro}</p></body>`;
+}
+
 function resumoEstado() {
   try {
     const e = lerEstado();
@@ -263,7 +287,7 @@ const servidor = http.createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && (rota === "/" || rota === "/index.html")) {
-      return responder(res, 200, "text/html; charset=utf-8", fs.readFileSync(path.join(__dirname, "index.html")));
+      return responder(res, 200, "text/html; charset=utf-8", painelValidado());
     }
     if (req.method === "GET" && rota === "/api/relatorios") return json(res, 200, listarRelatorios());
     if (req.method === "GET" && rota === "/api/ranking") return json(res, 200, ranking());
